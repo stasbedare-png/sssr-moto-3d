@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>СССР МОТО — Открытый Мир 3D</title>
   <style>
 :root {
@@ -19,6 +19,9 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body, #game-root {
@@ -28,12 +31,14 @@ html, body, #game-root {
   background: #101419;
   font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
   color: var(--accent-cream);
+  overscroll-behavior: none;
 }
 
 #game-canvas {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 .hud-panel {
@@ -446,6 +451,8 @@ html, body, #game-root {
   flex: 1;
   overflow-y: auto;
   padding-right: 4px;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tab-panel {
@@ -861,16 +868,363 @@ html, body, #game-root {
   filter: brightness(1.08);
 }
 
-@media (max-width: 860px) {
+/* Сенсорное управление для телефонов и планшетов */
+#touch-controls {
+  display: none;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+}
+
+body.touch-mode #touch-controls {
+  display: block;
+}
+
+body.touch-mode.menu-open #touch-controls {
+  display: none;
+}
+
+body.touch-mode #controls-strip {
+  display: none;
+}
+
+.touch-btn {
+  pointer-events: auto;
+  touch-action: none;
+  border: 1.5px solid rgba(255, 226, 178, 0.34);
+  background: rgba(18, 22, 27, 0.62);
+  color: #fff3da;
+  font-weight: 800;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transition: transform 0.06s ease, background 0.08s ease, border-color 0.08s ease;
+}
+
+.touch-btn.active {
+  transform: scale(0.94);
+  background: rgba(230, 168, 76, 0.42);
+  border-color: #ffe29a;
+  color: #fff;
+}
+
+.touch-left-zone {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 12px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-steer-btn {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  font-size: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.touch-right-zone {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.touch-aux-col {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-gas-col {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-aux-btn {
+  width: 72px;
+  height: 52px;
+  border-radius: 12px;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+}
+
+.touch-brake-btn.active {
+  background: rgba(201, 59, 43, 0.55);
+  border-color: #ff8e80;
+}
+
+.touch-boost-btn {
+  width: 82px;
+  height: 54px;
+  border-radius: 14px;
+  font-size: 12px;
+  border-color: rgba(255, 188, 86, 0.5);
+  background: rgba(186, 62, 26, 0.52);
+}
+
+.touch-boost-btn.active {
+  background: rgba(235, 84, 34, 0.78);
+  border-color: #ffdf8c;
+}
+
+.touch-gas-btn {
+  width: 82px;
+  height: 82px;
+  border-radius: 16px;
+  font-size: 15px;
+  border-color: rgba(114, 204, 117, 0.5);
+  background: rgba(43, 128, 62, 0.48);
+}
+
+.touch-gas-btn.active {
+  background: rgba(74, 184, 96, 0.72);
+  border-color: #bdf7c4;
+}
+
+.touch-quick-bar {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 156px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 240px;
+}
+
+.touch-action-btn {
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 11px;
+}
+
+.touch-action-btn.on {
+  background: rgba(74, 155, 255, 0.36);
+  border-color: #82bfff;
+}
+
+/* Компактный HUD при сенсорном управлении / на телефонах */
+body.touch-mode #minimap-wrap {
+  top: 52px;
+  left: max(10px, env(safe-area-inset-left));
+  bottom: auto;
+  padding: 5px;
+  gap: 3px;
+}
+
+body.touch-mode #minimap-canvas {
+  width: 96px;
+  height: 96px;
+}
+
+body.touch-mode .minimap-legend {
+  font-size: 9px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+body.touch-mode #dash-wrap {
+  top: 52px;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: auto;
+  width: 136px;
+  padding: 5px 7px;
+  gap: 3px;
+}
+
+body.touch-mode #speedo-canvas {
+  width: 104px;
+  height: 95px;
+}
+
+body.touch-mode .dash-indicators {
+  font-size: 10px;
+  gap: 4px;
+}
+
+body.touch-mode .dash-ind {
+  padding: 1px 4px;
+}
+
+body.touch-mode .dash-mech {
+  font-size: 9px;
+  gap: 2px;
+  padding-top: 3px;
+}
+
+body.touch-mode .mech-row {
+  grid-template-columns: 32px 1fr 26px;
+  gap: 4px;
+}
+
+body.touch-mode .dash-odometer {
+  font-size: 9.5px;
+  padding-top: 2px;
+}
+
+@media (max-width: 920px), (max-height: 540px) {
+  #top-bar {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    padding: 5px 9px;
+    gap: 6px;
+  }
+  .brand-badge {
+    font-size: 11px;
+    padding: 3px 7px;
+  }
+  .location-pill, .time-pill {
+    font-size: 11px;
+    padding: 3px 7px;
+  }
+  .hud-btn {
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
   .overlay {
+    padding: 8px;
     justify-content: center;
     background: rgba(10, 12, 15, 0.85);
   }
   .garage-modal {
     width: 100%;
+    max-height: calc(100vh - 16px);
+    padding: 10px 12px;
+  }
+  .garage-header {
+    margin-bottom: 6px;
+  }
+  .garage-header h1 {
+    font-size: 18px;
+  }
+  .preview-hint {
+    display: none;
+  }
+  .menu-tabs {
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .menu-tab {
+    padding: 5px 2px;
+    font-size: 10px;
+  }
+  .menu-footer {
+    margin-top: 8px;
+    padding-top: 7px;
+  }
+  .primary-drive-btn {
+    padding: 9px 14px;
+    font-size: 13px;
   }
   #controls-strip {
     display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .time-pill {
+    display: none;
+  }
+  .bike-cards {
+    grid-template-columns: 1fr;
+  }
+  .touch-steer-btn {
+    width: 64px;
+    height: 64px;
+    font-size: 22px;
+  }
+  .touch-gas-btn {
+    width: 72px;
+    height: 72px;
+    font-size: 14px;
+  }
+  .touch-boost-btn {
+    width: 72px;
+    height: 48px;
+    font-size: 11px;
+  }
+  .touch-aux-btn {
+    width: 64px;
+    height: 46px;
+    font-size: 11px;
+  }
+  .touch-quick-bar {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 138px);
+    max-width: 170px;
+  }
+  body.touch-mode #dash-wrap {
+    width: 120px;
+  }
+  body.touch-mode #speedo-canvas {
+    width: 92px;
+    height: 84px;
+  }
+  body.touch-mode #minimap-canvas {
+    width: 82px;
+    height: 82px;
+  }
+}
+
+@media (max-height: 520px) {
+  body.touch-mode .touch-quick-bar {
+    top: 46px;
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: 380px;
+    justify-content: center;
+  }
+  body.touch-mode #dash-wrap {
+    top: 46px;
+    width: 122px;
+    padding: 4px 6px;
+  }
+  body.touch-mode #speedo-canvas {
+    width: 82px;
+    height: 75px;
+  }
+  body.touch-mode #minimap-wrap {
+    top: 46px;
+  }
+  body.touch-mode #minimap-canvas {
+    width: 86px;
+    height: 86px;
+  }
+  .touch-steer-btn {
+    width: 64px;
+    height: 64px;
+    font-size: 22px;
+  }
+  .touch-gas-btn {
+    width: 72px;
+    height: 68px;
+    font-size: 14px;
+  }
+  .touch-boost-btn {
+    width: 72px;
+    height: 44px;
+    font-size: 11px;
+  }
+  .touch-aux-btn {
+    width: 64px;
+    height: 44px;
+    font-size: 11px;
   }
 }
 
@@ -963,6 +1317,33 @@ html, body, #game-root {
       <span><b>R</b> На дорогу</span>
       <span><b>M</b> Полигон/Карта</span>
       <span><b>Tab</b> Меню</span>
+    </div>
+
+    <!-- Сенсорное управление для телефонов и планшетов -->
+    <div id="touch-controls">
+      <div class="touch-left-zone" id="touch-steer-pad">
+        <button type="button" class="touch-btn touch-steer-btn" id="tc-left" data-key="left" aria-label="Поворот налево">◀</button>
+        <button type="button" class="touch-btn touch-steer-btn" id="tc-right" data-key="right" aria-label="Поворот направо">▶</button>
+      </div>
+
+      <div class="touch-quick-bar">
+        <button type="button" class="touch-btn touch-action-btn" id="tc-kick">Пуск</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-light">Фара</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-cam">Кам</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-horn">Бип</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-recover">Дорога</button>
+      </div>
+
+      <div class="touch-right-zone">
+        <div class="touch-aux-col">
+          <button type="button" class="touch-btn touch-aux-btn" id="tc-drift" data-key="space">ДРИФТ</button>
+          <button type="button" class="touch-btn touch-aux-btn touch-brake-btn" id="tc-brake" data-key="down">ТОРМОЗ</button>
+        </div>
+        <div class="touch-gas-col" id="touch-gas-pad">
+          <button type="button" class="touch-btn touch-boost-btn" id="tc-boost" data-key="boost">ФОРСАЖ</button>
+          <button type="button" class="touch-btn touch-gas-btn" id="tc-gas" data-key="up">ГАЗ</button>
+        </div>
+      </div>
     </div>
 
     <!-- Игровое Меню / Гараж (слева, с живым 3D-предпросмотром справа) -->
@@ -1195,6 +1576,7 @@ html, body, #game-root {
                 <button id="btn-recover-road" class="ctrl-btn">На дорогу [R]</button>
                 <button id="btn-sound-toggle" class="ctrl-btn">Звук: ВКЛ</button>
                 <button id="btn-quality-toggle" class="ctrl-btn">Графика: Высокая</button>
+                <button id="btn-touch-toggle" class="ctrl-btn">Сенсор (Телефон): АВТО</button>
               </div>
             </div>
           </div>
@@ -2432,6 +2814,7 @@ html, body, #game-root {
       this.windFilter = null;
       this.gravelGain = null;
       this.gravelFilter = null;
+      this.remoteVoices = [];
       this.bikeProfile = { baseHz: 26, maxHz: 118, twoStroke: true };
     }
 
@@ -2536,6 +2919,46 @@ html, body, #game-root {
       this.windFilter = windFilter;
       this.gravelGain = gravelGain;
       this.gravelFilter = gravelFilter;
+
+      // Пул до 4 голосов для звуков двигателей соседних игроков по сети
+      this.remoteVoices = [];
+      for (let v = 0; v < 4; v++) {
+        const rFilter = ctx.createBiquadFilter();
+        rFilter.type = 'lowpass';
+        rFilter.frequency.value = 300;
+        rFilter.Q.value = 2.2;
+
+        const rGain = ctx.createGain();
+        rGain.gain.value = 0;
+
+        const rPrim = ctx.createOscillator();
+        rPrim.type = 'sawtooth';
+        rPrim.frequency.value = 26;
+
+        const rSub = ctx.createOscillator();
+        rSub.type = 'triangle';
+        rSub.frequency.value = 13;
+
+        const rSubGain = ctx.createGain();
+        rSubGain.gain.value = 0.55;
+
+        rPrim.connect(rFilter);
+        rSub.connect(rSubGain);
+        rSubGain.connect(rFilter);
+        rFilter.connect(rGain);
+        rGain.connect(master);
+
+        rPrim.start();
+        rSub.start();
+
+        this.remoteVoices.push({
+          oscPrimary: rPrim,
+          oscSub: rSub,
+          filter: rFilter,
+          gain: rGain
+        });
+      }
+
       this.started = true;
     }
 
@@ -2553,6 +2976,121 @@ html, body, #game-root {
       if (this.enabled && this.ctx && this.ctx.state === 'suspended') {
         this.ctx.resume();
       }
+    }
+
+    updateRemotePeers(peerAudioList) {
+      if (!this.started || !this.ctx || !this.remoteVoices || this.remoteVoices.length === 0) return;
+      const now = this.ctx.currentTime;
+      const active = (!this.enabled || !peerAudioList) ? [] : peerAudioList
+        .filter((p) => p && p.engineRunning && p.dist < 65)
+        .sort((a, b) => a.dist - b.dist);
+
+      for (let i = 0; i < this.remoteVoices.length; i++) {
+        const v = this.remoteVoices[i];
+        const p = active[i];
+        if (!p) {
+          v.gain.gain.setTargetAtTime(0, now, 0.06);
+          continue;
+        }
+        const prof = p.profile || { baseHz: 26, maxHz: 118, twoStroke: true };
+        const att = Math.max(0, 1 - p.dist / 65);
+        const attSq = att * att;
+        const nextType = prof.twoStroke ? 'sawtooth' : 'triangle';
+        if (v.oscPrimary.type !== nextType) v.oscPrimary.type = nextType;
+
+        const rpm = Math.max(0, Math.min(1, p.rpmNorm || 0));
+        const thr = Math.max(0, Math.min(1, p.throttle || 0));
+        let jitter = Math.sin(now * 26 + i * 1.9) * 0.8 + Math.sin(now * 41 + i) * 0.5;
+        if (prof.twoStroke && (p.oilMl || 33) > 62) {
+          jitter += Math.sin(now * 16 + i) * 3.2;
+        }
+        const freq = prof.baseHz + rpm * (prof.maxHz - prof.baseHz) + jitter;
+        v.oscPrimary.frequency.setTargetAtTime(freq, now, 0.04);
+        v.oscSub.frequency.setTargetAtTime(freq * 0.5, now, 0.04);
+        v.filter.frequency.setTargetAtTime(200 + rpm * 850 + thr * 480, now, 0.05);
+        const vol = (0.16 + thr * 0.14 + rpm * 0.09) * attSq * 0.82;
+        v.gain.gain.setTargetAtTime(vol, now, 0.05);
+      }
+    }
+
+    playRemoteShift(dist) {
+      if (!this.started || !this.ctx || !this.enabled || dist > 50) return;
+      const att = Math.max(0, 1 - dist / 50);
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.09);
+      gain.gain.setValueAtTime(0.14 * att * att, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    }
+
+    playRemoteKickstart(success, dist, profile) {
+      if (!this.started || !this.ctx || !this.enabled || dist > 55) return;
+      const att = Math.max(0, 1 - dist / 55);
+      const attSq = att * att;
+      const now = this.ctx.currentTime;
+      const prof = profile || { baseHz: 26, twoStroke: true };
+
+      const crank = this.ctx.createOscillator();
+      const cGain = this.ctx.createGain();
+      crank.type = 'sawtooth';
+      crank.frequency.setValueAtTime(125, now);
+      crank.frequency.exponentialRampToValueAtTime(64, now + 0.12);
+      cGain.gain.setValueAtTime(0.20 * attSq, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      crank.connect(cGain);
+      cGain.connect(this.master);
+      crank.start(now);
+      crank.stop(now + 0.15);
+
+      if (success) {
+        const rev = this.ctx.createOscillator();
+        const rGain = this.ctx.createGain();
+        rev.type = prof.twoStroke ? 'sawtooth' : 'triangle';
+        const f0 = (prof.baseHz || 25) * 1.4;
+        rev.frequency.setValueAtTime(f0, now + 0.08);
+        rev.frequency.exponentialRampToValueAtTime(f0 * 2.5, now + 0.22);
+        rev.frequency.exponentialRampToValueAtTime(f0 * 1.05, now + 0.45);
+        rGain.gain.setValueAtTime(0.001, now + 0.07);
+        rGain.gain.linearRampToValueAtTime(0.24 * attSq, now + 0.16);
+        rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+        rev.connect(rGain);
+        rGain.connect(this.master);
+        rev.start(now + 0.07);
+        rev.stop(now + 0.50);
+      }
+    }
+
+    playRemoteHorn(dist) {
+      if (!this.started || !this.ctx || !this.enabled || dist > 75) return;
+      const att = Math.max(0, 1 - dist / 75);
+      const vol = 0.18 * att * att;
+      if (vol < 0.003) return;
+      const now = this.ctx.currentTime;
+      const o1 = this.ctx.createOscillator();
+      const o2 = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o1.type = 'sawtooth';
+      o2.type = 'sawtooth';
+      o1.frequency.setValueAtTime(395, now);
+      o2.frequency.setValueAtTime(495, now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(vol, now + 0.02);
+      g.gain.setValueAtTime(vol, now + 0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      o1.connect(g);
+      o2.connect(g);
+      g.connect(this.master);
+      o1.start(now);
+      o2.start(now);
+      o1.stop(now + 0.32);
+      o2.stop(now + 0.32);
     }
 
     update(rpmNorm, throttle, speedKmh, surface, isBrakingOrDrifting, airborne, engineCond) {
@@ -7710,6 +8248,47 @@ html, body, #game-root {
     headlightSpot.target = spotTarget;
     forkGroup.add(headlightSpot);
 
+    // Визуальный луч света и ореол фары (отчётливо видны на встречных и попутных байках днём и ночью)
+    const beamGeo = new THREE.CylinderGeometry(0.095, 1.05, 4.4, 16, 4, true);
+    beamGeo.translate(0, -2.2, 0);
+    beamGeo.rotateX(Math.PI / 2);
+    const bPos = beamGeo.attributes.position;
+    const bCols = new Float32Array(bPos.count * 3);
+    for (let bi = 0; bi < bPos.count; bi++) {
+      const bz = bPos.getZ(bi);
+      const fade = Math.pow(Math.max(0, 1 - Math.abs(bz) / 4.4), 1.65);
+      bCols[bi * 3] = fade;
+      bCols[bi * 3 + 1] = fade;
+      bCols[bi * 3 + 2] = fade;
+    }
+    beamGeo.setAttribute('color', new THREE.BufferAttribute(bCols, 3));
+    const headlightBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xffe9a6,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.065,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const headlightBeam = new THREE.Mesh(beamGeo, headlightBeamMat);
+    headlightBeam.position.set(0, hlY, hlZ - 0.05);
+    headlightBeam.rotation.x = -0.055;
+    forkGroup.add(headlightBeam);
+
+    const headlightHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0be,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const headlightHalo = new THREE.Mesh(new THREE.CircleGeometry(0.165, 16), headlightHaloMat);
+    headlightHalo.rotation.y = Math.PI;
+    headlightHalo.position.set(0, hlY, hlZ - 0.044);
+    forkGroup.add(headlightHalo);
+
     // Жгут проводки от фары и приборки к раме + трос привода спидометра к переднему колесу
     const hlLoom = new THREE.Mesh(
       new THREE.TubeGeometry(
@@ -7980,7 +8559,22 @@ html, body, #game-root {
           }
         }
         if (r.scarfGroup) r.scarfGroup.visible = (!firstPersonActive && lastScarf !== 'none');
+        if (firstPersonActive) {
+          headlightBeam.visible = false;
+          headlightHalo.visible = false;
+        }
       },
+      setHeadlightState: function (on, isNight) {
+        const active = !!on;
+        headlightLensMat.emissiveIntensity = active ? (isNight ? 2.2 : 1.7) : 0.0;
+        headlightLensMat.color.setHex(active ? 0xfff5d4 : 0x555b62);
+        headlightBeamMat.opacity = isNight ? 0.22 : 0.065;
+        headlightHaloMat.opacity = isNight ? 0.42 : 0.22;
+        headlightBeam.visible = active && !firstPersonActive;
+        headlightHalo.visible = active && !firstPersonActive;
+      },
+      headlightPosLocal: new THREE.Vector3(0, hlY, hlZ - 0.08),
+      headlightTargetLocal: new THREE.Vector3(0, -1.2, -22),
       updateRiderPose: function (steerAngle, leanAngle, speedMs, dt, inMenu, poseExtras) {
         if (riderGroup.userData.refs && riderGroup.userData.refs.updatePose) {
           riderGroup.userData.refs.updatePose(steerAngle, leanAngle, speedMs, dt, inMenu, poseExtras);
@@ -8486,6 +9080,12 @@ html, body, #game-root {
       if (this.airborne || this.kickTimer > 0 || Math.abs(this.speed) > 2.2) return false;
       this.kickTimer = this.kickDuration;
       this.kickFired = false;
+      if (this.onKickStart) {
+        const st = this.getBikeState();
+        const is2T = !!this.bikeSpec.twoStroke;
+        const ok = st.fuel > 0.05 && (!is2T || st.cpgHealth > 0.5);
+        this.onKickStart(ok);
+      }
       return true;
     }
 
@@ -8898,6 +9498,7 @@ html, body, #game-root {
             this.shiftDir = dir;
             this.shiftTimer = this.shiftDuration;
             this.shiftCooldown = 0.28;
+            if (this.onGearShift) this.onGearShift(dir);
           }
         }
         if (newGear > 0 && (this.gear > 0 || this.gear === 0)) {
@@ -9511,6 +10112,7 @@ html, body, #game-root {
   ];
 
   const LS_SERVER_KEY = 'sssr_moto_server_url';
+  const INTERP_DELAY_MS = 85;
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -9518,6 +10120,10 @@ html, body, #game-root {
 
   function clamp01(v) {
     return v < 0 ? 0 : (v > 1 ? 1 : v);
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
   }
 
   function lerpAngle(a, b, t) {
@@ -9593,9 +10199,7 @@ html, body, #game-root {
       base = (isLocal ? 'http://' : 'https://') + base;
     }
 
-    // Убираем возможный хвост /ws или /health
     base = base.replace(/\/(ws|health)$/i, '');
-
     const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
     return {
       httpOrigin: base,
@@ -9677,32 +10281,42 @@ html, body, #game-root {
         } catch (e) {}
       }
 
-      this.transport = 'none'; // none | ws | p2p
-      this.status = 'disconnected'; // disconnected | waking | connecting | waiting | connected | error
-      this.mode = 'idle';           // idle | ws_room | manual_host | manual_guest
+      this.transport = 'none';
+      this.status = 'disconnected';
+      this.mode = 'idle';
       this.statusText = 'Не подключено';
       this.roomCode = '';
       this.maxPlayers = MAX_PLAYERS;
       this.myPid = 0;
       this.pingMs = null;
 
-      // WebSocket (до 16 игроков)
       this.ws = null;
       this.wsConnectingAborted = false;
-      this.wsPingTimer = null;
 
-      // WebRTC P2P (резерв 1 на 1 без сервера)
       this.pc = null;
       this.stateCh = null;
       this.eventsCh = null;
       this.p2pTimeout = null;
 
       this.sendAccum = 0;
-      this.idleHeartbeatAccum = 0;
       this.pingAccum = 0;
       this._tmpTipVec = new THREE.Vector3();
+      this._tmpSpotPos = new THREE.Vector3();
+      this._tmpSpotTgt = new THREE.Vector3();
+      this._lastLocalPos = new THREE.Vector3(0, 0, 12);
 
-      // Пул 3D-моделей мотоциклов и карта активных игроков (pid -> peerObj)
+      // 3 постоянных SpotLight для фар ближайших игроков (без перекомпиляции шейдеров)
+      this.remoteSpots = [];
+      for (let i = 0; i < 3; i++) {
+        const spot = new THREE.SpotLight(0xffe9b5, 0, 72, Math.PI * 0.24, 0.45, 1.2);
+        spot.castShadow = false;
+        const tgt = new THREE.Object3D();
+        spot.target = tgt;
+        this.scene.add(tgt);
+        this.scene.add(spot);
+        this.remoteSpots.push({ spot, tgt });
+      }
+
       this.rigPool = { izh: [], ural: [], jawa: [], voskhod: [] };
       this.peers = new Map();
 
@@ -9711,8 +10325,8 @@ html, body, #game-root {
       this.onPeerDisconnected = null;
       this.onToast = null;
 
-      // Переиспользуемый буфер 44 байта для отправки состояния
-      this._txBuf = new ArrayBuffer(44);
+      // 48-байтный компактный бинарный буфер состояния
+      this._txBuf = new ArrayBuffer(48);
       this._txView = new DataView(this._txBuf);
     }
 
@@ -9794,7 +10408,8 @@ html, body, #game-root {
       let rig = bucket.pop();
       if (!rig) {
         rig = window.SovietMoto.buildBikeMesh(spec, this.textures);
-        if (rig.headlightSpot) rig.headlightSpot.visible = false; // Экономия GPU-источников света при 16 игроках
+        // Свой SpotLight у пулового байка отключён, свет создают 3 общих пуловых прожектора
+        if (rig.headlightSpot) rig.headlightSpot.visible = false;
         this.scene.add(rig.root);
       }
       rig.root.visible = false;
@@ -9809,6 +10424,12 @@ html, body, #game-root {
       if (bucket) bucket.push(rig);
     }
 
+    _turnOffRemoteSpots() {
+      for (let i = 0; i < this.remoteSpots.length; i++) {
+        this.remoteSpots[i].spot.intensity = 0;
+      }
+    }
+
     _createPeerEntry(pid, meta) {
       const m = meta || {};
       const peer = {
@@ -9820,27 +10441,30 @@ html, body, #game-root {
         frameHex: m.frameHex || '#181a1d',
         riderConfig: m.riderConfig || null,
         uralHasSidecar: m.uralHasSidecar !== false,
+        oilMl: m.oilMl !== undefined ? Number(m.oilMl) : 33,
+        cpgHealth: m.cpgHealth !== undefined ? Number(m.cpgHealth) : 100,
         hasState: false,
-        lastPacketAt: 0,
+        snapshots: [],
+        renderClock: 0,
+        kickTimer: 0,
+        kickSuccess: true,
+        kickSoundFired: false,
+        shiftTimer: 0,
+        shiftDir: 0,
         exhaustTimer: Math.random() * 0.08,
+        heatSmokeTimer: Math.random() * 0.15,
         dustTimer: Math.random() * 0.06,
         walkPhase: 0,
         rig: null,
         nameTag: createNameTagSprite(m.name || `Игрок ${pid + 1}`),
-        target: {
-          x: 0, y: 0, z: 12,
-          yaw: 0, pitch: 0, lean: 0, steer: 0,
-          speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, driftSlip: 0,
-          rpmNorm: 0.14, throttleTwist: 0, kickProgress: 0,
-          shiftProgress: 0, shiftDir: 0, footDownBlend: 1,
-          dirt: 0, headlightOn: true, braking: false, engineRunning: false,
-          gear: 0, surface: 'test_grid'
-        },
         cur: {
           x: 0, y: 0, z: 12,
           yaw: 0, pitch: 0, lean: 0, steer: 0,
           speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, driftSlip: 0,
-          rpmNorm: 0.14, throttleTwist: 0, dirt: 0
+          rpmNorm: 0.14, throttleTwist: 0, footDownBlend: 1, dirt: 0,
+          oilMl: 33, cpgHealth: 100,
+          headlightOn: true, braking: false, engineRunning: false,
+          gear: 0, surface: 'test_grid'
         }
       };
       this.peers.set(pid, peer);
@@ -9865,6 +10489,10 @@ html, body, #game-root {
     _clearAllPeers() {
       for (const pid of Array.from(this.peers.keys())) {
         this._removePeerEntry(pid);
+      }
+      this._turnOffRemoteSpots();
+      if (this.audio && this.audio.updateRemotePeers) {
+        this.audio.updateRemotePeers([]);
       }
     }
 
@@ -9891,9 +10519,7 @@ html, body, #game-root {
 
     _cleanupTransport() {
       this.wsConnectingAborted = true;
-      clearInterval(this.wsPingTimer);
       clearTimeout(this.p2pTimeout);
-      this.wsPingTimer = null;
       this.p2pTimeout = null;
 
       if (this.ws) {
@@ -9956,15 +10582,12 @@ html, body, #game-root {
       const targetRoom = String(opts.roomCode || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
       this._notifyStatus('waking', 'Пробуждаем сервер (на бесплатном Render до 30–50 сек)...');
 
-      // Мягко будим бесплатный Render через /health перед WebSocket-рукопожатием
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
         await fetch(urls.healthUrl, ctrl ? { signal: ctrl.signal, mode: 'cors' } : undefined);
         if (timer) clearTimeout(timer);
-      } catch (e) {
-        // Пробуем открыть WebSocket в любом случае
-      }
+      } catch (e) {}
       if (this.wsConnectingAborted) return;
 
       this._notifyStatus('connecting', 'Подключение к игровой комнате...');
@@ -10021,11 +10644,7 @@ html, body, #game-root {
 
     _handleWsJson(str) {
       let msg;
-      try {
-        msg = JSON.parse(str);
-      } catch (e) {
-        return;
-      }
+      try { msg = JSON.parse(str); } catch (e) { return; }
       if (!msg || typeof msg !== 'object') return;
 
       if (msg.t === 'err') {
@@ -10072,14 +10691,7 @@ html, body, #game-root {
           this._createPeerEntry(msg.pid, m);
           return;
         }
-        peer.name = (String(m.name || peer.name)).slice(0, 18);
-        peer.mapMode = m.mapMode === 'soviet' ? 'soviet' : 'test';
-        peer.bikeId = m.bikeId || peer.bikeId;
-        peer.bikeHex = m.bikeHex || peer.bikeHex;
-        peer.frameHex = m.frameHex || peer.frameHex;
-        peer.riderConfig = m.riderConfig || peer.riderConfig;
-        peer.uralHasSidecar = m.uralHasSidecar !== false;
-        this._syncPeerRig(peer);
+        this._applyMetaToPeer(peer, m);
         this._notifyStatus();
         return;
       }
@@ -10101,16 +10713,48 @@ html, body, #game-root {
         return;
       }
 
+      this._handlePeerEvent(msg, msg.pid);
+    }
+
+    _applyMetaToPeer(peer, m) {
+      peer.name = (String(m.name || peer.name)).slice(0, 18);
+      peer.mapMode = m.mapMode === 'soviet' ? 'soviet' : 'test';
+      peer.bikeId = m.bikeId || peer.bikeId;
+      peer.bikeHex = m.bikeHex || peer.bikeHex;
+      peer.frameHex = m.frameHex || peer.frameHex;
+      peer.riderConfig = m.riderConfig || peer.riderConfig;
+      peer.uralHasSidecar = m.uralHasSidecar !== false;
+      if (m.oilMl !== undefined) peer.oilMl = Number(m.oilMl);
+      if (m.cpgHealth !== undefined) peer.cpgHealth = Number(m.cpgHealth);
+      this._syncPeerRig(peer);
+    }
+
+    _handlePeerEvent(msg, pid) {
+      const peer = this.peers.get(pid);
+      if (!peer || !peer.hasState) return;
+      const curMap = this.world && this.world.getMapMode ? this.world.getMapMode() : 'test';
+      if (peer.mapMode !== curMap) return;
+      const dist = Math.hypot(peer.cur.x - this._lastLocalPos.x, peer.cur.z - this._lastLocalPos.z);
+
       if (msg.t === 'horn') {
-        const peer = this.peers.get(msg.pid);
-        if (peer && this.audio && this.audio.playHorn && peer.hasState) {
-          this.audio.playHorn();
+        if (this.audio && this.audio.playRemoteHorn) {
+          this.audio.playRemoteHorn(dist);
+        }
+      } else if (msg.t === 'kick') {
+        peer.kickTimer = 0.88;
+        peer.kickSuccess = !!msg.ok;
+        peer.kickSoundFired = false;
+      } else if (msg.t === 'shift') {
+        peer.shiftTimer = 0.38;
+        peer.shiftDir = Number(msg.dir) || 0;
+        if (this.audio && this.audio.playRemoteShift) {
+          this.audio.playRemoteShift(dist);
         }
       }
     }
 
     // -------------------------------------------------------------------------
-    // РЕЖИМ 2: ПРЯМОЙ P2P 1-НА-1 БЕЗ СЕРВЕРА (НА СЛУЧАЙ ОТСУТСТВИЯ СЕРВЕРА)
+    // РЕЖИМ 2: ПРЯМОЙ P2P 1-НА-1 БЕЗ СЕРВЕРА
     // -------------------------------------------------------------------------
     _createPeerConnection() {
       if (typeof RTCPeerConnection === 'undefined') {
@@ -10176,14 +10820,7 @@ html, body, #game-root {
       if (!msg || typeof msg !== 'object') return;
       if (msg.t === 'hello') {
         const peer = this.peers.get(100) || this._createPeerEntry(100, msg);
-        peer.name = (String(msg.name || 'Друг')).slice(0, 18);
-        peer.mapMode = msg.mapMode === 'soviet' ? 'soviet' : 'test';
-        peer.bikeId = msg.bikeId || peer.bikeId;
-        peer.bikeHex = msg.bikeHex || peer.bikeHex;
-        peer.frameHex = msg.frameHex || peer.frameHex;
-        peer.riderConfig = msg.riderConfig || peer.riderConfig;
-        peer.uralHasSidecar = msg.uralHasSidecar !== false;
-        this._syncPeerRig(peer);
+        this._applyMetaToPeer(peer, msg);
         this._notifyStatus('connected', `P2P: ${peer.name}${this.pingMs ? ` (${this.pingMs} мс)` : ''}`);
       } else if (msg.t === 'ping') {
         this._sendControlJson({ t: 'pong', ts: msg.ts });
@@ -10191,8 +10828,8 @@ html, body, #game-root {
         this.pingMs = Math.max(1, Math.round(performance.now() - (msg.ts || performance.now())));
         const peer = this.peers.get(100);
         this._notifyStatus('connected', `P2P: ${peer ? peer.name : 'Друг'} (${this.pingMs} мс)`);
-      } else if (msg.t === 'horn') {
-        if (this.audio && this.audio.playHorn) this.audio.playHorn();
+      } else {
+        this._handlePeerEvent(msg, 100);
       }
     }
 
@@ -10278,7 +10915,7 @@ html, body, #game-root {
     }
 
     // -------------------------------------------------------------------------
-    // ОБЩИЙ БИНАРНЫЙ ПРОТОКОЛ СОСТОЯНИЯ (44 БАЙТА) И СОБЫТИЯ
+    // ПРОТОКОЛ СОСТОЯНИЯ (48 БАЙТ) И МГНОВЕННЫЕ СОБЫТИЯ (ГУДОК, КИК, КПП)
     // -------------------------------------------------------------------------
     _sendControlJson(obj) {
       if (!this.isConnected() && obj.t !== 'join') return false;
@@ -10306,7 +10943,9 @@ html, body, #game-root {
           bikeHex: localInfo.bikeHex,
           frameHex: localInfo.frameHex,
           riderConfig: localInfo.riderConfig ? Object.assign({}, localInfo.riderConfig) : null,
-          uralHasSidecar: localInfo.uralHasSidecar !== false
+          uralHasSidecar: localInfo.uralHasSidecar !== false,
+          oilMl: localInfo.oilMl !== undefined ? Number(localInfo.oilMl) : 33,
+          cpgHealth: localInfo.cpgHealth !== undefined ? Number(localInfo.cpgHealth) : 100
         };
       }
       if (!this.isConnected() || !this._lastLocalInfo) return;
@@ -10316,6 +10955,16 @@ html, body, #game-root {
     sendHorn() {
       if (!this.isConnected()) return;
       this._sendControlJson({ t: 'horn' });
+    }
+
+    sendKick(ok) {
+      if (!this.isConnected()) return;
+      this._sendControlJson({ t: 'kick', ok: !!ok });
+    }
+
+    sendShift(dir) {
+      if (!this.isConnected()) return;
+      this._sendControlJson({ t: 'shift', dir: Number(dir) || 0 });
     }
 
     _sendBinaryState(physics, headlightOn, braking, mapMode) {
@@ -10357,6 +11006,10 @@ html, body, #game-root {
       v.setUint8(38, Math.round(clamp01(physics.footDownBlend) * 255));
       v.setUint8(39, Math.round(clamp01(st.dirt || 0) * 255));
       v.setFloat32(40, physics.wheelSpin, true);
+      v.setUint8(44, Math.round(clamp(st.oilMl || 33, 5, 100)));
+      v.setUint8(45, Math.round(clamp(st.cpgHealth !== undefined ? st.cpgHealth : 100, 0, 100)));
+      v.setUint8(46, physics.throttleTwist > 0.04 ? 1 : 0);
+      v.setUint8(47, 0);
 
       if (this.transport === 'ws' && this.ws && this.ws.readyState === 1) {
         if (this.ws.bufferedAmount < 65536) {
@@ -10385,55 +11038,148 @@ html, body, #game-root {
 
       const flags = v.getUint8(2);
       const shiftBits = v.getUint8(3);
-      const t = peer.target;
+      const rxTime = performance.now();
 
-      t.engineRunning = !!(flags & 1);
-      t.headlightOn = !!(flags & 2);
-      t.braking = !!(flags & 4);
-      peer.uralHasSidecar = !!(flags & 8);
-      peer.mapMode = (flags & 16) ? 'test' : 'soviet';
-      t.gear = ((flags >> 5) & 0x7) - 2;
-      t.surface = SURFACES[shiftBits & 0x0f] || 'asphalt';
-      t.shiftDir = ((shiftBits >> 4) & 0x03) - 1;
+      const snap = {
+        rxTime,
+        engineRunning: !!(flags & 1),
+        headlightOn: !!(flags & 2),
+        braking: !!(flags & 4),
+        uralHasSidecar: !!(flags & 8),
+        mapMode: (flags & 16) ? 'test' : 'soviet',
+        gear: ((flags >> 5) & 0x7) - 2,
+        surface: SURFACES[shiftBits & 0x0f] || 'asphalt',
+        shiftDir: ((shiftBits >> 4) & 0x03) - 1,
+        x: v.getFloat32(4, true),
+        y: v.getFloat32(8, true),
+        z: v.getFloat32(12, true),
+        yaw: v.getFloat32(16, true),
+        pitch: v.getInt16(20, true) / 10000,
+        lean: v.getInt16(22, true) / 10000,
+        steer: v.getInt16(24, true) / 10000,
+        speed: v.getInt16(26, true) / 200,
+        frontComp: v.getInt16(28, true) / 10000,
+        rearComp: v.getInt16(30, true) / 10000,
+        driftSlip: v.getInt16(32, true) / 10000,
+        rpmNorm: v.getUint8(34) / 255,
+        throttleTwist: v.getUint8(35) / 255,
+        kickProgress: v.getUint8(36) / 255,
+        shiftProgress: v.getUint8(37) / 255,
+        footDownBlend: v.getUint8(38) / 255,
+        dirt: v.getUint8(39) / 255,
+        wheelSpin: v.getFloat32(40, true),
+        oilMl: buf.byteLength >= 46 ? v.getUint8(44) : peer.oilMl,
+        cpgHealth: buf.byteLength >= 46 ? v.getUint8(45) : peer.cpgHealth
+      };
 
-      t.x = v.getFloat32(4, true);
-      t.y = v.getFloat32(8, true);
-      t.z = v.getFloat32(12, true);
-      t.yaw = v.getFloat32(16, true);
-      t.pitch = v.getInt16(20, true) / 10000;
-      t.lean = v.getInt16(22, true) / 10000;
-      t.steer = v.getInt16(24, true) / 10000;
-      t.speed = v.getInt16(26, true) / 200;
-      t.frontComp = v.getInt16(28, true) / 10000;
-      t.rearComp = v.getInt16(30, true) / 10000;
-      t.driftSlip = v.getInt16(32, true) / 10000;
-      t.rpmNorm = v.getUint8(34) / 255;
-      t.throttleTwist = v.getUint8(35) / 255;
-      t.kickProgress = v.getUint8(36) / 255;
-      t.shiftProgress = v.getUint8(37) / 255;
-      t.footDownBlend = v.getUint8(38) / 255;
-      t.dirt = v.getUint8(39) / 255;
-      t.wheelSpin = v.getFloat32(40, true);
-      peer.lastPacketAt = performance.now();
+      peer.uralHasSidecar = snap.uralHasSidecar;
+      peer.mapMode = snap.mapMode;
+      peer.oilMl = snap.oilMl;
+      peer.cpgHealth = snap.cpgHealth;
+
+      // Резервный подхват кика/переключения, если событие пропустилось
+      if (snap.kickProgress > 0.05 && snap.kickProgress < 0.85 && peer.kickTimer <= 0) {
+        peer.kickTimer = 0.88 * (1 - snap.kickProgress);
+        peer.kickSuccess = true;
+        peer.kickSoundFired = snap.kickProgress >= 0.42;
+      }
+
+      peer.snapshots.push(snap);
+      if (peer.snapshots.length > 14) {
+        peer.snapshots.shift();
+      }
 
       if (!peer.hasState) {
         peer.hasState = true;
-        Object.assign(peer.cur, {
-          x: t.x, y: t.y, z: t.z, yaw: t.yaw,
-          pitch: t.pitch, lean: t.lean, steer: t.steer, speed: t.speed,
-          wheelSpin: t.wheelSpin, frontComp: t.frontComp, rearComp: t.rearComp,
-          driftSlip: t.driftSlip, rpmNorm: t.rpmNorm, throttleTwist: t.throttleTwist, dirt: t.dirt
-        });
+        peer.renderClock = rxTime - INTERP_DELAY_MS;
+        Object.assign(peer.cur, snap);
       }
     }
 
+    _samplePeerSnapshots(peer, dt) {
+      const snaps = peer.snapshots;
+      if (!snaps || snaps.length === 0) return null;
+      const latest = snaps[snaps.length - 1];
+
+      // Плавная фазовая подстройка локальных часов отрисовки на 85 мс позади потока пакетов
+      peer.renderClock += dt * 1000;
+      const desiredClock = latest.rxTime - INTERP_DELAY_MS;
+      const err = desiredClock - peer.renderClock;
+      if (Math.abs(err) > 260) {
+        peer.renderClock = desiredClock;
+      } else {
+        peer.renderClock += err * Math.min(1, dt * 3.2);
+      }
+
+      const tSample = peer.renderClock;
+      if (tSample <= snaps[0].rxTime) {
+        return snaps[0];
+      }
+      if (tSample >= latest.rxTime) {
+        const ex = Math.min(0.095, (tSample - latest.rxTime) / 1000);
+        const moveYaw = latest.yaw - latest.driftSlip * 0.65;
+        return Object.assign({}, latest, {
+          x: latest.x - Math.sin(moveYaw) * latest.speed * ex,
+          z: latest.z - Math.cos(moveYaw) * latest.speed * ex,
+          wheelSpin: latest.wheelSpin - (latest.speed * ex) / 0.34
+        });
+      }
+
+      let a = snaps[0];
+      let b = latest;
+      for (let i = 0; i < snaps.length - 1; i++) {
+        if (snaps[i].rxTime <= tSample && snaps[i + 1].rxTime >= tSample) {
+          a = snaps[i];
+          b = snaps[i + 1];
+          break;
+        }
+      }
+      const span = Math.max(1, b.rxTime - a.rxTime);
+      const u = clamp01((tSample - a.rxTime) / span);
+      const jump = Math.hypot(b.x - a.x, b.z - a.z);
+      if (jump > 10) return b;
+
+      return {
+        x: lerp(a.x, b.x, u),
+        y: lerp(a.y, b.y, u),
+        z: lerp(a.z, b.z, u),
+        yaw: lerpAngle(a.yaw, b.yaw, u),
+        pitch: lerp(a.pitch, b.pitch, u),
+        lean: lerp(a.lean, b.lean, u),
+        steer: lerp(a.steer, b.steer, u),
+        speed: lerp(a.speed, b.speed, u),
+        frontComp: lerp(a.frontComp, b.frontComp, u),
+        rearComp: lerp(a.rearComp, b.rearComp, u),
+        driftSlip: lerp(a.driftSlip, b.driftSlip, u),
+        rpmNorm: lerp(a.rpmNorm, b.rpmNorm, u),
+        throttleTwist: lerp(a.throttleTwist, b.throttleTwist, u),
+        footDownBlend: lerp(a.footDownBlend, b.footDownBlend, u),
+        dirt: lerp(a.dirt, b.dirt, u),
+        wheelSpin: lerp(a.wheelSpin, b.wheelSpin, u),
+        oilMl: b.oilMl,
+        cpgHealth: b.cpgHealth,
+        headlightOn: b.headlightOn,
+        braking: b.braking,
+        engineRunning: b.engineRunning,
+        gear: b.gear,
+        surface: b.surface
+      };
+    }
+
     // -------------------------------------------------------------------------
-    // ЕЖЕКАДРОВОЕ ОБНОВЛЕНИЕ ВСЕХ УЧАСТНИКОВ КОМНАТЫ (ДО 16 ИГРОКОВ)
+    // ЕЖЕКАДРОВОЕ ОБНОВЛЕНИЕ ВСЕХ ИГРОКОВ, СВЕТА ФАР, ДЫМА И ЗВУКОВ
     // -------------------------------------------------------------------------
     update(dt, physics, headlightOn, braking, isNight, worldMapMode) {
+      this._lastLocalPos.copy(physics.pos);
+
       if (this.isConnected()) {
-        const isIdle = Math.abs(physics.speed) < 0.08 && Math.abs(physics.steerAngle) < 0.01 && physics.kickTimer <= 0 && physics.throttleTwist < 0.02;
-        const interval = isIdle ? 0.45 : 0.064; // ~15.5 Гц при езде, ~2 Гц на стоянке
+        const animBusy =
+          physics.kickTimer > 0 ||
+          physics.shiftTimer > 0 ||
+          (physics.footDownBlend > 0.02 && physics.footDownBlend < 0.98) ||
+          physics.rpmNorm > 0.19;
+        const isIdle = !animBusy && Math.abs(physics.speed) < 0.05 && Math.abs(physics.steerAngle) < 0.01 && physics.throttleTwist < 0.02;
+        const interval = isIdle ? 0.36 : 0.045; // ~22 Гц при езде и анимациях!
         this.sendAccum += dt;
         if (this.sendAccum >= interval) {
           this.sendAccum = 0;
@@ -10446,7 +11192,9 @@ html, body, #game-root {
         }
       }
 
-      const nowMs = performance.now();
+      const audioList = [];
+      const lightCandidates = [];
+
       for (const peer of this.peers.values()) {
         const sameMap = peer.mapMode === worldMapMode;
         const rig = peer.rig;
@@ -10457,42 +11205,76 @@ html, body, #game-root {
           continue;
         }
 
+        const sample = this._samplePeerSnapshots(peer, dt);
+        if (!sample) {
+          rig.root.visible = false;
+          continue;
+        }
+
         rig.root.visible = true;
         peer.nameTag.sprite.visible = true;
 
-        const t = peer.target;
         const cur = peer.cur;
-        const age = Math.min(0.11, Math.max(0, (nowMs - peer.lastPacketAt) / 1000));
-        const moveYaw = t.yaw - t.driftSlip * 0.65;
-        const predX = t.x - Math.sin(moveYaw) * t.speed * age;
-        const predZ = t.z - Math.cos(moveYaw) * t.speed * age;
-
-        const jumpDist = Math.hypot(predX - cur.x, predZ - cur.z);
-        const sm = Math.min(1, dt * 15);
-        if (jumpDist > 12) {
-          cur.x = predX; cur.y = t.y; cur.z = predZ;
-          cur.yaw = t.yaw; cur.pitch = t.pitch; cur.lean = t.lean; cur.steer = t.steer;
-          cur.wheelSpin = t.wheelSpin;
+        const jumpDist = Math.hypot(sample.x - cur.x, sample.z - cur.z);
+        const posSm = Math.min(1, dt * 24);
+        if (jumpDist > 10) {
+          cur.x = sample.x; cur.y = sample.y; cur.z = sample.z;
+          cur.yaw = sample.yaw; cur.pitch = sample.pitch; cur.lean = sample.lean; cur.steer = sample.steer;
+          cur.wheelSpin = sample.wheelSpin;
         } else {
-          cur.x += (predX - cur.x) * sm;
-          cur.y += (t.y - cur.y) * sm;
-          cur.z += (predZ - cur.z) * sm;
-          cur.yaw = lerpAngle(cur.yaw, t.yaw, sm);
-          cur.pitch += (t.pitch - cur.pitch) * sm;
-          cur.lean += (t.lean - cur.lean) * sm;
-          cur.steer += (t.steer - cur.steer) * sm;
-          cur.wheelSpin += (t.wheelSpin - cur.wheelSpin) * sm;
+          cur.x = lerp(cur.x, sample.x, posSm);
+          cur.y = lerp(cur.y, sample.y, posSm);
+          cur.z = lerp(cur.z, sample.z, posSm);
+          cur.yaw = lerpAngle(cur.yaw, sample.yaw, posSm);
+          cur.pitch = lerp(cur.pitch, sample.pitch, posSm);
+          cur.lean = lerp(cur.lean, sample.lean, posSm);
+          cur.steer = lerp(cur.steer, sample.steer, posSm);
+          // Плавное 60-FPS вращение колеса с мягкой подстройкой фазы
+          cur.wheelSpin -= (cur.speed * dt) / 0.34;
+          if (Math.abs(sample.wheelSpin - cur.wheelSpin) > 6.0) {
+            cur.wheelSpin = sample.wheelSpin;
+          } else {
+            cur.wheelSpin += (sample.wheelSpin - cur.wheelSpin) * Math.min(1, dt * 7);
+          }
         }
-        cur.speed += (t.speed - cur.speed) * sm;
-        cur.frontComp += (t.frontComp - cur.frontComp) * sm;
-        cur.rearComp += (t.rearComp - cur.rearComp) * sm;
-        cur.driftSlip += (t.driftSlip - cur.driftSlip) * sm;
-        cur.rpmNorm += (t.rpmNorm - cur.rpmNorm) * sm;
-        cur.throttleTwist += (t.throttleTwist - cur.throttleTwist) * sm;
-        cur.dirt += (t.dirt - cur.dirt) * Math.min(1, dt * 6);
+        cur.speed = lerp(cur.speed, sample.speed, posSm);
+        cur.frontComp = lerp(cur.frontComp, sample.frontComp, posSm);
+        cur.rearComp = lerp(cur.rearComp, sample.rearComp, posSm);
+        cur.driftSlip = lerp(cur.driftSlip, sample.driftSlip, posSm);
+        cur.rpmNorm = lerp(cur.rpmNorm, sample.rpmNorm, Math.min(1, dt * 14));
+        cur.throttleTwist = lerp(cur.throttleTwist, sample.throttleTwist, Math.min(1, dt * 16));
+        cur.footDownBlend = lerp(cur.footDownBlend, sample.footDownBlend, Math.min(1, dt * 14));
+        cur.dirt = lerp(cur.dirt, sample.dirt, Math.min(1, dt * 8));
+        cur.oilMl = sample.oilMl;
+        cur.cpgHealth = sample.cpgHealth;
+        cur.headlightOn = sample.headlightOn;
+        cur.braking = sample.braking;
+        cur.engineRunning = sample.engineRunning;
+        cur.gear = sample.gear;
+        cur.surface = sample.surface;
 
         if (cur.speed < -0.25) peer.walkPhase += Math.abs(cur.speed) * 4.5 * dt;
         else peer.walkPhase = 0;
+
+        const distToMe = Math.hypot(cur.x - physics.pos.x, cur.z - physics.pos.z);
+
+        // Локальная 60-FPS анимация кикстартера и переключения передач
+        let kickProgress = 0;
+        if (peer.kickTimer > 0) {
+          peer.kickTimer = Math.max(0, peer.kickTimer - dt);
+          kickProgress = 1 - peer.kickTimer / 0.88;
+          if (kickProgress >= 0.42 && !peer.kickSoundFired) {
+            peer.kickSoundFired = true;
+            if (this.audio && this.audio.playRemoteKickstart) {
+              this.audio.playRemoteKickstart(peer.kickSuccess, distToMe, rig.spec.audioProfile);
+            }
+          }
+        }
+        let shiftProgress = 0;
+        if (peer.shiftTimer > 0) {
+          peer.shiftTimer = Math.max(0, peer.shiftTimer - dt);
+          shiftProgress = 1 - peer.shiftTimer / 0.38;
+        }
 
         const chassisLiftY = 0.34 * (1 - Math.cos(cur.pitch));
         rig.root.position.set(cur.x, cur.y, cur.z);
@@ -10509,36 +11291,82 @@ html, body, #game-root {
         if (rig.setDirtLevel) rig.setDirtLevel(cur.dirt);
         if (rig.updateThrottle) rig.updateThrottle(cur.throttleTwist);
 
-        const clutchPull = t.shiftProgress > 0 ? Math.sin(t.shiftProgress * Math.PI) : 0;
-        if (rig.updateShiftControls) rig.updateShiftControls(t.shiftProgress, t.shiftDir, clutchPull);
-        if (rig.updateKickstarter) rig.updateKickstarter(t.kickProgress);
+        const clutchPull = shiftProgress > 0 ? Math.sin(shiftProgress * Math.PI) : 0;
+        if (rig.updateShiftControls) rig.updateShiftControls(shiftProgress, peer.shiftDir, clutchPull);
+        if (rig.updateKickstarter) rig.updateKickstarter(kickProgress);
 
         if (rig.updateRiderPose) {
           rig.updateRiderPose(cur.steer, cur.lean, cur.speed, dt, false, {
-            standBlend: t.footDownBlend,
+            standBlend: cur.footDownBlend,
             footGroundDeltaY: 0,
             walkPhase: peer.walkPhase,
-            shiftProgress: t.shiftProgress,
-            shiftDir: t.shiftDir,
-            kickProgress: t.kickProgress,
+            shiftProgress,
+            shiftDir: peer.shiftDir,
+            kickProgress,
             pitchAngle: cur.pitch
           });
         }
         if (rig.updateMudflaps) {
-          rig.updateMudflaps(cur.speed, dt, t.surface, t.engineRunning ? cur.rpmNorm : 0);
+          rig.updateMudflaps(cur.speed, dt, cur.surface, cur.engineRunning ? cur.rpmNorm : 0);
         }
         if (rig.updateInstruments) {
-          rig.updateInstruments(Math.abs(cur.speed) * 3.6, cur.rpmNorm, t.gear, t.headlightOn, isNight, t.engineRunning);
+          rig.updateInstruments(Math.abs(cur.speed) * 3.6, cur.rpmNorm, cur.gear, cur.headlightOn, isNight, cur.engineRunning);
         }
 
-        rig.tailLightMat.emissiveIntensity = t.braking ? 2.4 : 0.75;
-        rig.headlightLensMat.emissiveIntensity = t.headlightOn ? 1.6 : 0.1;
+        rig.tailLightMat.emissiveIntensity = cur.braking ? 2.4 : 0.75;
+        if (rig.setHeadlightState) {
+          rig.setHeadlightState(cur.headlightOn, isNight);
+        } else {
+          rig.headlightLensMat.emissiveIntensity = cur.headlightOn ? 1.7 : 0.05;
+        }
 
-        const distToMe = Math.hypot(cur.x - physics.pos.x, cur.z - physics.pos.z);
-        if (distToMe < 65 && this.particles) {
-          if (t.engineRunning) {
+        if (cur.headlightOn && distToMe < 72) {
+          lightCandidates.push({ dist: distToMe, rig });
+        }
+
+        // Данные для синтезатора звука соседних мотоциклов
+        audioList.push({
+          dist: distToMe,
+          rpmNorm: cur.rpmNorm,
+          throttle: cur.throttleTwist,
+          engineRunning: cur.engineRunning,
+          profile: rig.spec.audioProfile,
+          oilMl: cur.oilMl,
+          cpgHealth: cur.cpgHealth
+        });
+
+        // Дым выхлопа (с полным учётом пропорции 2Т масла и перегрева ЦПГ!) и пыль под колёсами
+        if (distToMe < 85 && this.particles) {
+          const is2T = !!rig.spec.twoStroke;
+          const throttleOn = cur.throttleTwist > 0.08;
+          if (cur.engineRunning) {
+            let exRate = is2T ? (throttleOn ? 0.05 : 0.095) : 0.16;
+            let smokeScale = 0.11;
+            let smokeLife = 0.40;
+            let smokeGrow = 1.6;
+            let smokeOpacity = 0.32;
+            let smokeColor = is2T ? 0xc8d2dc : 0xdad8d2;
+
+            if (is2T) {
+              if (cur.oilMl >= 42) {
+                const over = Math.min(1, (cur.oilMl - 42) / 58);
+                exRate = (throttleOn ? 0.042 : 0.07) * (1 - over * 0.52);
+                smokeScale = 0.15 + over * 0.24;
+                smokeLife = 0.52 + over * 0.75;
+                smokeGrow = 1.9 + over * 1.4;
+                smokeOpacity = 0.42 + over * 0.34;
+                smokeColor = 0xdce6f2;
+              } else if (cur.oilMl < 22) {
+                const under = Math.max(0.15, cur.oilMl / 22);
+                exRate = (throttleOn ? 0.09 : 0.16) / under;
+                smokeScale = 0.075;
+                smokeLife = 0.26;
+                smokeOpacity = 0.16;
+              }
+            }
+
             peer.exhaustTimer += dt;
-            if (peer.exhaustTimer >= 0.11 && rig.exhaustTips && rig.exhaustTips.length > 0) {
+            if (peer.exhaustTimer >= exRate && rig.exhaustTips && rig.exhaustTips.length > 0) {
               peer.exhaustTimer = 0;
               rig.root.updateMatrixWorld(true);
               const backX = Math.sin(cur.yaw);
@@ -10551,32 +11379,81 @@ html, body, #game-root {
                   this._tmpTipVec.x + backX * 0.05,
                   this._tmpTipVec.y,
                   this._tmpTipVec.z + backZ * 0.05,
-                  backX * 2.0,
-                  0.4,
-                  backZ * 2.0,
-                  rig.spec.twoStroke ? 0xc8d2dc : 0xdad8d2,
-                  0.10,
-                  0.36,
-                  1.5,
-                  0.26
+                  backX * 2.1 + (Math.random() - 0.5) * 0.35,
+                  0.38 + Math.random() * 0.30,
+                  backZ * 2.1 + (Math.random() - 0.5) * 0.35,
+                  smokeColor,
+                  smokeScale,
+                  smokeLife,
+                  smokeGrow,
+                  smokeOpacity
+                );
+              }
+            }
+
+            if (is2T && cur.cpgHealth < 45) {
+              peer.heatSmokeTimer += dt;
+              const hRate = cur.cpgHealth < 15 ? 0.11 : 0.24;
+              if (peer.heatSmokeTimer >= hRate) {
+                peer.heatSmokeTimer = 0;
+                this.particles.spawn(
+                  cur.x + (Math.random() - 0.5) * 0.12,
+                  cur.y + 0.68,
+                  cur.z + (Math.random() - 0.5) * 0.12,
+                  (Math.random() - 0.5) * 0.4,
+                  1.1 + Math.random() * 0.5,
+                  (Math.random() - 0.5) * 0.4,
+                  0x4b4e54,
+                  0.14,
+                  0.65,
+                  1.8,
+                  0.42
                 );
               }
             }
           }
+
           const speedKmh = Math.abs(cur.speed) * 3.6;
           peer.dustTimer += dt;
-          if (speedKmh > 14 && peer.dustTimer >= 0.08) {
+          if (speedKmh > 14 && peer.dustTimer >= 0.07) {
             peer.dustTimer = 0;
             const backX = Math.sin(cur.yaw);
             const backZ = Math.cos(cur.yaw);
-            if (t.surface === 'dirt' || t.surface === 'sand' || t.surface === 'grass') {
-              const col = t.surface === 'sand' ? 0xd9c28f : 0x9c8260;
+            if (cur.surface === 'dirt' || cur.surface === 'sand' || cur.surface === 'grass') {
+              const col = cur.surface === 'sand' ? 0xd9c28f : 0x9c8260;
               this.particles.spawn(cur.x + backX * 0.85, cur.y + 0.18, cur.z + backZ * 0.85, (Math.random() - 0.5) * 1.2, 0.85, (Math.random() - 0.5) * 1.2, col, 0.45, 0.5, 1.9);
-            } else if (t.surface === 'water') {
+            } else if (cur.surface === 'water') {
               this.particles.spawn(cur.x + backX * 0.6, cur.y + 0.25, cur.z + backZ * 0.6, (Math.random() - 0.5) * 2.0, 2.0, (Math.random() - 0.5) * 2.0, 0xcde8f5, 0.42, 0.45, 1.7);
             }
           }
         }
+      }
+
+      // Направляем до 3 реальных SpotLight на фары ближайших игроков
+      lightCandidates.sort((a, b) => a.dist - b.dist);
+      for (let i = 0; i < this.remoteSpots.length; i++) {
+        const slot = this.remoteSpots[i];
+        const cand = lightCandidates[i];
+        if (!cand || !cand.rig.forkGroup) {
+          slot.spot.intensity = 0;
+          continue;
+        }
+        const r = cand.rig;
+        r.root.updateMatrixWorld(true);
+        if (r.headlightPosLocal) this._tmpSpotPos.copy(r.headlightPosLocal).applyMatrix4(r.forkGroup.matrixWorld);
+        else this._tmpSpotPos.set(0, 0.8, -0.6).applyMatrix4(r.forkGroup.matrixWorld);
+
+        if (r.headlightTargetLocal) this._tmpSpotTgt.copy(r.headlightTargetLocal).applyMatrix4(r.forkGroup.matrixWorld);
+        else this._tmpSpotTgt.set(0, -1.2, -22).applyMatrix4(r.forkGroup.matrixWorld);
+
+        slot.spot.position.copy(this._tmpSpotPos);
+        slot.tgt.position.copy(this._tmpSpotTgt);
+        slot.spot.intensity = isNight ? 4.8 : 2.0;
+      }
+
+      // Обновляем звук двигателей ближайших игроков
+      if (this.audio && this.audio.updateRemotePeers) {
+        this.audio.updateRemotePeers(audioList);
       }
     }
 
@@ -10695,6 +11572,7 @@ html, body, #game-root {
       this.airHideTimer = 0;
       this.mapStatic = this.buildStaticMinimap();
       this.setupMenuUI();
+      document.body.classList.add('menu-open');
     }
 
     getActiveTab() {
@@ -11073,6 +11951,16 @@ html, body, #game-root {
         qualBtn.textContent = 'Графика: ' + (hi ? 'Высокая' : 'Средняя');
       });
 
+      const touchBtn = document.getElementById('btn-touch-toggle');
+      if (touchBtn) {
+        touchBtn.addEventListener('click', () => {
+          if (!this.callbacks.onCycleTouchMode) return;
+          const mode = this.callbacks.onCycleTouchMode();
+          const labels = { auto: 'АВТО', on: 'ВКЛ', off: 'ВЫКЛ' };
+          touchBtn.textContent = 'Сенсор (Телефон): ' + (labels[mode] || 'АВТО');
+        });
+      }
+
       document.querySelectorAll('#map-buttons .pill-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (this.callbacks.onSetMapMode) {
@@ -11424,6 +12312,10 @@ html, body, #game-root {
 
     setGarageVisible(visible) {
       this.garageOverlay.style.display = visible ? 'flex' : 'none';
+      document.body.classList.toggle('menu-open', !!visible);
+      if (this.callbacks.onMenuVisibilityChange) {
+        this.callbacks.onMenuVisibilityChange(!!visible);
+      }
     }
 
     isGarageVisible() {
@@ -11618,6 +12510,8 @@ html, body, #game-root {
       this.surfEl.textContent = SURFACE_NAMES[physics.surface] || 'Дорога';
 
       this.headEl.className = 'dash-ind' + (headlightOn ? ' on-blue' : '');
+      const tcLightBtn = document.getElementById('tc-light');
+      if (tcLightBtn) tcLightBtn.classList.toggle('on', !!headlightOn);
       this.gearEl.textContent = physics.gear === 0 ? 'N' : (physics.gear === -1 ? 'R' : String(physics.gear));
       this.bikeEl.textContent = physics.bikeSpec.name;
       this.odoEl.textContent = physics.odometerKm.toFixed(1) + ' км';
@@ -11954,13 +12848,16 @@ html, body, #game-root {
 
     function buildLocalIdentity() {
       const c = bikeColors[currentBikeId];
+      const st = physics.getBikeState(currentBikeId);
       return {
         mapMode: world.getMapMode ? world.getMapMode() : 'test',
         bikeId: currentBikeId,
         bikeHex: c.bikeHex,
         frameHex: c.frameHex,
         riderConfig,
-        uralHasSidecar: physics.uralHasSidecar
+        uralHasSidecar: physics.uralHasSidecar,
+        oilMl: st ? st.oilMl : 33,
+        cpgHealth: st ? st.cpgHealth : 100
       };
     }
 
@@ -12075,13 +12972,16 @@ html, body, #game-root {
       },
       onOilChange: (ml) => {
         physics.setOilMixture(ml);
+        pushLocalOnlineState();
       },
       onRefuel: (ml) => {
         physics.refuelCurrentBike(ml);
+        pushLocalOnlineState();
         hud.showToast('Бак заправлен (' + (bikeRig.spec.twoStroke ? `смесь ${ml} мл/л` : 'АИ-76') + ')');
       },
       onRepairCpg: () => {
         physics.repairCpg();
+        pushLocalOnlineState();
         hud.showToast('ЦПГ перебрана: ресурс 100%!');
       },
       onWashBike: () => {
@@ -12183,6 +13083,10 @@ html, body, #game-root {
         renderer.setPixelRatio(highQuality ? Math.min(window.devicePixelRatio || 1, 2) : 1);
         return highQuality;
       },
+      onCycleTouchMode: () => cycleTouchMode(),
+      onMenuVisibilityChange: (visible) => {
+        if (visible) clearTouchInputs();
+      },
       onSetMapMode: (mode) => switchMapMode(mode),
       onSetTime: (mode) => applyTimeOfDay(mode),
       onTeleport: (spawnId) => {
@@ -12216,6 +13120,8 @@ html, body, #game-root {
     physics.onKickFail = (attempt, needed, cpgHealth) => {
       hud.showToast(`Износ ЦПГ (${Math.round(cpgHealth)}%): не схватил (${attempt}/${needed}) — дёрните ещё!`);
     };
+    physics.onKickStart = (ok) => multiplayer.sendKick(ok);
+    physics.onGearShift = (dir) => multiplayer.sendShift(dir);
 
     multiplayer.onStatusChange = (snap) => hud.updateOnlineUI(snap);
     multiplayer.onToast = (txt) => hud.showToast(txt);
@@ -12234,8 +13140,9 @@ html, body, #game-root {
     hud.updateOnlineUI(multiplayer.getStatusSnapshot());
     pushLocalOnlineState();
 
-    // Свободный осмотр мышью вокруг мотоцикла и вращение головой от 1-го лица
+    // Свободный осмотр мышью / пальцем вокруг мотоцикла и вращение головой от 1-го лица
     let dragOrbitActive = false;
+    let camPointerId = null;
     let dragLastX = 0;
     let dragLastY = 0;
     let orbitYawOffset = 0;
@@ -12280,9 +13187,13 @@ html, body, #game-root {
     canvas.addEventListener('contextmenu', (e) => {
       if (cameraMode === 2 && !hud.isGarageVisible()) e.preventDefault();
     });
-    canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0 || (e.button === 2 && cameraMode === 2 && !hud.isGarageVisible())) {
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0 && !(e.button === 2 && cameraMode === 2 && !hud.isGarageVisible())) {
+        return;
+      }
+      if (camPointerId === null) {
         dragOrbitActive = true;
+        camPointerId = e.pointerId;
         dragLastX = e.clientX;
         dragLastY = e.clientY;
       }
@@ -12296,9 +13207,9 @@ html, body, #game-root {
       if (!hud.isGarageVisible()) return;
       orbitZoomOffset = Math.max(-0.9, Math.min(1.4, orbitZoomOffset + Math.sign(e.deltaY) * 0.16));
     }, { passive: true });
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       const lockedFp = (document.pointerLockElement === canvas && cameraMode === 2 && !hud.isGarageVisible());
-      if (!dragOrbitActive && !lockedFp) return;
+      if (!lockedFp && (!dragOrbitActive || e.pointerId !== camPointerId)) return;
 
       const dx = lockedFp ? (e.movementX || 0) : (e.clientX - dragLastX);
       const dy = lockedFp ? (e.movementY || 0) : (e.clientY - dragLastY);
@@ -12313,14 +13224,222 @@ html, body, #game-root {
         orbitPitchOffset = Math.max(-0.3, Math.min(0.65, orbitPitchOffset + dy * 0.005));
       }
     });
-    window.addEventListener('mouseup', () => {
-      dragOrbitActive = false;
-    });
+    const endCamDrag = (e) => {
+      if (camPointerId === null || e.pointerId === camPointerId) {
+        dragOrbitActive = false;
+        camPointerId = null;
+      }
+    };
+    window.addEventListener('pointerup', endCamDrag);
+    window.addEventListener('pointercancel', endCamDrag);
 
+    // Пинч двумя пальцами по холсту для зума в меню предпросмотра
+    let pinchStartDist = 0;
+    let pinchStartZoom = 0;
+    canvas.addEventListener('touchstart', (e) => {
+      if (hud.isGarageVisible() && e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartZoom = orbitZoomOffset;
+      }
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+      if (hud.isGarageVisible() && e.touches.length === 2 && pinchStartDist > 10) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const d = Math.hypot(dx, dy);
+        orbitZoomOffset = Math.max(-0.9, Math.min(1.4, pinchStartZoom - (d - pinchStartDist) * 0.006));
+      }
+    }, { passive: true });
+
+    const keyInput = {
+      up: false, down: false, left: false, right: false, space: false, shift: false,
+      lookLeft: false, lookRight: false
+    };
+    const touchInput = {
+      up: false, down: false, left: false, right: false, space: false, boost: false
+    };
     const input = {
       up: false, down: false, left: false, right: false, space: false, shift: false,
       lookLeft: false, lookRight: false
     };
+
+    function syncCombinedInput() {
+      input.up = keyInput.up || touchInput.up || touchInput.boost;
+      input.down = keyInput.down || touchInput.down;
+      input.left = keyInput.left || touchInput.left;
+      input.right = keyInput.right || touchInput.right;
+      input.space = keyInput.space || touchInput.space;
+      input.shift = keyInput.shift || touchInput.boost;
+      input.lookLeft = keyInput.lookLeft;
+      input.lookRight = keyInput.lookRight;
+    }
+
+    function cycleCameraMode() {
+      cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
+      orbitYawOffset = 0;
+      orbitPitchOffset = 0;
+      resetHeadLook();
+      if (cameraMode !== 2) releasePointerLock();
+      hud.showToast(CAMERA_MODES[cameraMode]);
+    }
+
+    function toggleHeadlightAction() {
+      headlightOn = !headlightOn;
+      hud.showToast(headlightOn ? 'Фара включена' : 'Фара выключена');
+    }
+
+    function triggerHornAction() {
+      audio.init();
+      audio.playHorn();
+      multiplayer.sendHorn();
+    }
+
+    function triggerKickOrStopAction() {
+      audio.init();
+      if (physics.engineStarted) {
+        if (Math.abs(physics.speed) < 2.2) {
+          physics.toggleEngine();
+          hud.showToast('Двигатель заглушён ([K] или [W] — кикстартер)');
+        } else {
+          hud.showToast('Остановитесь, чтобы заглушить двигатель');
+        }
+      } else if (physics.triggerKickstart()) {
+        hud.showToast('Заводим кикстартером!');
+      }
+    }
+
+    // Режим сенсорного управления для телефонов и планшетов
+    let touchPref = 'auto'; // auto | on | off
+    let seenTouch = false;
+
+    function isTouchDeviceDetected() {
+      return seenTouch ||
+        ('ontouchstart' in window) ||
+        ((navigator.maxTouchPoints || 0) > 0) ||
+        !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    }
+
+    function updateTouchModeClass() {
+      const enabled = touchPref === 'on' ? true : (touchPref === 'off' ? false : isTouchDeviceDetected());
+      document.body.classList.toggle('touch-mode', enabled);
+      return enabled;
+    }
+
+    function cycleTouchMode() {
+      const order = ['auto', 'on', 'off'];
+      touchPref = order[(order.indexOf(touchPref) + 1) % order.length];
+      const on = updateTouchModeClass();
+      if (!on) clearTouchInputs();
+      return touchPref;
+    }
+
+    const activeTouchPointers = new Map(); // pointerId -> { key, zone }
+    const steerPadEl = document.getElementById('touch-steer-pad');
+    const gasPadEl = document.getElementById('touch-gas-pad');
+    const touchKeyButtons = document.querySelectorAll('.touch-btn[data-key]');
+
+    function recomputeTouchInput() {
+      touchInput.up = false;
+      touchInput.down = false;
+      touchInput.left = false;
+      touchInput.right = false;
+      touchInput.space = false;
+      touchInput.boost = false;
+
+      for (const entry of activeTouchPointers.values()) {
+        if (entry.key && Object.prototype.hasOwnProperty.call(touchInput, entry.key)) {
+          touchInput[entry.key] = true;
+        }
+      }
+
+      for (let i = 0; i < touchKeyButtons.length; i++) {
+        const b = touchKeyButtons[i];
+        b.classList.toggle('active', !!touchInput[b.dataset.key]);
+      }
+      syncCombinedInput();
+    }
+
+    function clearTouchInputs() {
+      activeTouchPointers.clear();
+      recomputeTouchInput();
+    }
+
+    for (let i = 0; i < touchKeyButtons.length; i++) {
+      const btn = touchKeyButtons[i];
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        audio.init();
+        const key = btn.dataset.key;
+        const zone = (key === 'left' || key === 'right') ? 'steer' : ((key === 'up' || key === 'boost') ? 'gas' : 'aux');
+        activeTouchPointers.set(e.pointerId, { key, zone });
+        recomputeTouchInput();
+      });
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      const entry = activeTouchPointers.get(e.pointerId);
+      if (!entry) return;
+      if (entry.zone === 'steer' && steerPadEl) {
+        const rect = steerPadEl.getBoundingClientRect();
+        if (e.clientY >= rect.top - 50 && e.clientY <= rect.bottom + 50 &&
+            e.clientX >= rect.left - 50 && e.clientX <= rect.right + 50) {
+          entry.key = e.clientX < (rect.left + rect.width * 0.5) ? 'left' : 'right';
+          recomputeTouchInput();
+        }
+      } else if (entry.zone === 'gas' && gasPadEl) {
+        const boostBtn = document.getElementById('tc-boost');
+        if (boostBtn) {
+          const bRect = boostBtn.getBoundingClientRect();
+          entry.key = e.clientY <= bRect.bottom + 4 ? 'boost' : 'up';
+          recomputeTouchInput();
+        }
+      }
+    });
+
+    const releaseTouchPointer = (e) => {
+      if (activeTouchPointers.has(e.pointerId)) {
+        activeTouchPointers.delete(e.pointerId);
+        recomputeTouchInput();
+      }
+    };
+    window.addEventListener('pointerup', releaseTouchPointer);
+    window.addEventListener('pointercancel', releaseTouchPointer);
+
+    const bindActionTap = (id, fn) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.add('active');
+        setTimeout(() => el.classList.remove('active'), 140);
+        fn();
+      });
+    };
+    bindActionTap('tc-kick', triggerKickOrStopAction);
+    bindActionTap('tc-light', toggleHeadlightAction);
+    bindActionTap('tc-cam', cycleCameraMode);
+    bindActionTap('tc-horn', triggerHornAction);
+    bindActionTap('tc-recover', () => {
+      physics.recoverToRoad();
+      hud.showToast('Возврат на дорогу');
+    });
+
+    window.addEventListener('touchstart', () => {
+      if (!seenTouch) {
+        seenTouch = true;
+        updateTouchModeClass();
+      }
+    }, { passive: true, once: true });
+    updateTouchModeClass();
+
+    window.addEventListener('blur', () => {
+      Object.keys(keyInput).forEach((k) => { keyInput[k] = false; });
+      clearTouchInputs();
+    });
 
     window.addEventListener('keydown', (e) => {
       const code = e.code;
@@ -12353,28 +13472,22 @@ html, body, #game-root {
         return;
       }
 
-      if (code === 'KeyW' || code === 'ArrowUp') { input.up = true; audio.init(); }
-      if (code === 'KeyS' || code === 'ArrowDown') { input.down = true; audio.init(); }
-      if (code === 'KeyA' || code === 'ArrowLeft') input.left = true;
-      if (code === 'KeyD' || code === 'ArrowRight') input.right = true;
-      if (code === 'KeyQ') input.lookLeft = true;
-      if (code === 'KeyE') input.lookRight = true;
-      if (code === 'Space') input.space = true;
-      if (code === 'ShiftLeft' || code === 'ShiftRight') input.shift = true;
+      if (code === 'KeyW' || code === 'ArrowUp') { keyInput.up = true; audio.init(); }
+      if (code === 'KeyS' || code === 'ArrowDown') { keyInput.down = true; audio.init(); }
+      if (code === 'KeyA' || code === 'ArrowLeft') keyInput.left = true;
+      if (code === 'KeyD' || code === 'ArrowRight') keyInput.right = true;
+      if (code === 'KeyQ') keyInput.lookLeft = true;
+      if (code === 'KeyE') keyInput.lookRight = true;
+      if (code === 'Space') keyInput.space = true;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') keyInput.shift = true;
+      syncCombinedInput();
 
       if (!e.repeat) {
         if (code === 'Digit1') switchBike('izh');
         if (code === 'Digit2') switchBike('ural');
         if (code === 'Digit3') switchBike('jawa');
         if (code === 'Digit4') switchBike('voskhod');
-        if (code === 'KeyC') {
-          cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
-          orbitYawOffset = 0;
-          orbitPitchOffset = 0;
-          resetHeadLook();
-          if (cameraMode !== 2) releasePointerLock();
-          hud.showToast(CAMERA_MODES[cameraMode]);
-        }
+        if (code === 'KeyC') cycleCameraMode();
         if (code === 'KeyV' && cameraMode === 2 && !hud.isGarageVisible()) {
           if (document.pointerLockElement === canvas) {
             releasePointerLock();
@@ -12386,14 +13499,8 @@ html, body, #game-root {
             toggleFirstPersonPointerLock();
           }
         }
-        if (code === 'KeyL') {
-          headlightOn = !headlightOn;
-          hud.showToast(headlightOn ? 'Фара включена' : 'Фара выключена');
-        }
-        if (code === 'KeyH') {
-          audio.playHorn();
-          multiplayer.sendHorn();
-        }
+        if (code === 'KeyL') toggleHeadlightAction();
+        if (code === 'KeyH') triggerHornAction();
         if (code === 'KeyT') {
           const nextIdx = (TIME_ORDER.indexOf(timeMode) + 1) % TIME_ORDER.length;
           const nextMode = TIME_ORDER[nextIdx];
@@ -12411,38 +13518,28 @@ html, body, #game-root {
         if (code === 'KeyM') {
           switchMapMode(world.getMapMode() === 'test' ? 'soviet' : 'test');
         }
-        if (code === 'KeyK') {
-          audio.init();
-          if (physics.engineStarted) {
-            if (Math.abs(physics.speed) < 2.2) {
-              physics.toggleEngine();
-              hud.showToast('Двигатель заглушён ([K] или [W] — кикстартер)');
-            } else {
-              hud.showToast('Остановитесь, чтобы заглушить двигатель');
-            }
-          } else if (physics.triggerKickstart()) {
-            hud.showToast('Заводим кикстартером!');
-          }
-        }
+        if (code === 'KeyK') triggerKickOrStopAction();
       }
     });
 
     window.addEventListener('keyup', (e) => {
       const code = e.code;
-      if (code === 'KeyW' || code === 'ArrowUp') input.up = false;
-      if (code === 'KeyS' || code === 'ArrowDown') input.down = false;
-      if (code === 'KeyA' || code === 'ArrowLeft') input.left = false;
-      if (code === 'KeyD' || code === 'ArrowRight') input.right = false;
-      if (code === 'KeyQ') input.lookLeft = false;
-      if (code === 'KeyE') input.lookRight = false;
-      if (code === 'Space') input.space = false;
-      if (code === 'ShiftLeft' || code === 'ShiftRight') input.shift = false;
+      if (code === 'KeyW' || code === 'ArrowUp') keyInput.up = false;
+      if (code === 'KeyS' || code === 'ArrowDown') keyInput.down = false;
+      if (code === 'KeyA' || code === 'ArrowLeft') keyInput.left = false;
+      if (code === 'KeyD' || code === 'ArrowRight') keyInput.right = false;
+      if (code === 'KeyQ') keyInput.lookLeft = false;
+      if (code === 'KeyE') keyInput.lookRight = false;
+      if (code === 'Space') keyInput.space = false;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') keyInput.shift = false;
+      syncCombinedInput();
     });
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      updateTouchModeClass();
     });
 
     applyTimeOfDay('day');
@@ -12546,7 +13643,11 @@ html, body, #game-root {
       particles.update(dt);
 
       bikeRig.headlightSpot.intensity = headlightOn ? (isNight ? 4.8 : 1.6) : 0;
-      bikeRig.headlightLensMat.emissiveIntensity = headlightOn ? 1.5 : 0.1;
+      if (bikeRig.setHeadlightState) {
+        bikeRig.setHeadlightState(headlightOn, isNight);
+      } else {
+        bikeRig.headlightLensMat.emissiveIntensity = headlightOn ? 1.5 : 0.1;
+      }
 
       const sp = TIME_PRESETS[timeMode].sunPos;
       sunLight.position.set(physics.pos.x + sp[0], physics.pos.y + sp[1], physics.pos.z + sp[2]);
@@ -12610,6 +13711,7 @@ html, body, #game-root {
       if (bikeRig.setFirstPerson) bikeRig.setFirstPerson(isFirstPerson);
 
       const speedKmh = Math.abs(physics.speed) * 3.6;
+      const portraitFovBoost = camera.aspect < 1 ? Math.min(20, (1 - camera.aspect) * 32) : 0;
       const fwdX = -Math.sin(physics.yaw);
       const fwdZ = -Math.cos(physics.yaw);
       const rightX = Math.cos(physics.yaw);
@@ -12625,7 +13727,7 @@ html, body, #game-root {
         const height = (isRiderTab ? 1.56 : 1.48) + orbitPitchOffset * 2.2;
         const lookY = isRiderTab ? 1.08 : 0.88;
 
-        camera.fov += (54 - camera.fov) * 0.1;
+        camera.fov += (54 + portraitFovBoost - camera.fov) * 0.1;
         camera.updateProjectionMatrix();
 
         const desiredX = physics.pos.x - vFwdX * dist;
@@ -12646,7 +13748,7 @@ html, body, #game-root {
         camera.position.copy(camPos);
         camera.lookAt(camLook);
       } else if (cameraMode === 2) {
-        const targetFov = 88 + Math.min(8, speedKmh / 14);
+        const targetFov = 88 + Math.min(12, portraitFovBoost * 0.6) + Math.min(8, speedKmh / 14);
         camera.fov += (targetFov - camera.fov) * 0.1;
         camera.updateProjectionMatrix();
 
@@ -12696,7 +13798,7 @@ html, body, #game-root {
         const viewFwdX = -Math.sin(viewYaw);
         const viewFwdZ = -Math.cos(viewYaw);
 
-        const targetFov = 60 + Math.min(16, speedKmh / 8.5);
+        const targetFov = 60 + portraitFovBoost + Math.min(16, speedKmh / 8.5);
         camera.fov += (targetFov - camera.fov) * 0.08;
         camera.updateProjectionMatrix();
 

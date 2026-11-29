@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>СССР МОТО — Открытый Мир 3D</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -93,6 +93,33 @@
       <span><b>R</b> На дорогу</span>
       <span><b>M</b> Полигон/Карта</span>
       <span><b>Tab</b> Меню</span>
+    </div>
+
+    <!-- Сенсорное управление для телефонов и планшетов -->
+    <div id="touch-controls">
+      <div class="touch-left-zone" id="touch-steer-pad">
+        <button type="button" class="touch-btn touch-steer-btn" id="tc-left" data-key="left" aria-label="Поворот налево">◀</button>
+        <button type="button" class="touch-btn touch-steer-btn" id="tc-right" data-key="right" aria-label="Поворот направо">▶</button>
+      </div>
+
+      <div class="touch-quick-bar">
+        <button type="button" class="touch-btn touch-action-btn" id="tc-kick">Пуск</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-light">Фара</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-cam">Кам</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-horn">Бип</button>
+        <button type="button" class="touch-btn touch-action-btn" id="tc-recover">Дорога</button>
+      </div>
+
+      <div class="touch-right-zone">
+        <div class="touch-aux-col">
+          <button type="button" class="touch-btn touch-aux-btn" id="tc-drift" data-key="space">ДРИФТ</button>
+          <button type="button" class="touch-btn touch-aux-btn touch-brake-btn" id="tc-brake" data-key="down">ТОРМОЗ</button>
+        </div>
+        <div class="touch-gas-col" id="touch-gas-pad">
+          <button type="button" class="touch-btn touch-boost-btn" id="tc-boost" data-key="boost">ФОРСАЖ</button>
+          <button type="button" class="touch-btn touch-gas-btn" id="tc-gas" data-key="up">ГАЗ</button>
+        </div>
+      </div>
     </div>
 
     <!-- Игровое Меню / Гараж (слева, с живым 3D-предпросмотром справа) -->
@@ -325,6 +352,7 @@
                 <button id="btn-recover-road" class="ctrl-btn">На дорогу [R]</button>
                 <button id="btn-sound-toggle" class="ctrl-btn">Звук: ВКЛ</button>
                 <button id="btn-quality-toggle" class="ctrl-btn">Графика: Высокая</button>
+                <button id="btn-touch-toggle" class="ctrl-btn">Сенсор (Телефон): АВТО</button>
               </div>
             </div>
           </div>

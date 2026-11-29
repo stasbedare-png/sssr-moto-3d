@@ -139,7 +139,9 @@ function sanitizeMeta(raw) {
     bikeHex: typeof m.bikeHex === 'string' ? m.bikeHex.slice(0, 16) : '#d92218',
     frameHex: typeof m.frameHex === 'string' ? m.frameHex.slice(0, 16) : '#181a1d',
     riderConfig: m.riderConfig && typeof m.riderConfig === 'object' ? m.riderConfig : null,
-    uralHasSidecar: m.uralHasSidecar !== false
+    uralHasSidecar: m.uralHasSidecar !== false,
+    oilMl: m.oilMl !== undefined ? Math.max(5, Math.min(100, Number(m.oilMl) || 33)) : 33,
+    cpgHealth: m.cpgHealth !== undefined ? Math.max(0, Math.min(100, Number(m.cpgHealth))) : 100
   };
 }
 
@@ -227,13 +229,18 @@ function handleJsonMessage(client, str) {
 
   if (msg.t === 'horn') {
     broadcastJson(client.room, { t: 'horn', pid: client.pid }, client);
+  } else if (msg.t === 'kick') {
+    broadcastJson(client.room, { t: 'kick', pid: client.pid, ok: !!msg.ok }, client);
+  } else if (msg.t === 'shift') {
+    broadcastJson(client.room, { t: 'shift', pid: client.pid, dir: Number(msg.dir) || 0 }, client);
   }
 }
 
 function handleBinaryMessage(client, buf) {
   if (!client.room) return;
   if (!buf || buf.length < 44 || buf[0] !== 1) return;
-  const copy = Buffer.from(buf.subarray(0, 44));
+  const pktLen = Math.min(64, buf.length);
+  const copy = Buffer.from(buf.subarray(0, pktLen));
   copy[1] = client.pid & 0xff; // Сервер авторитетно вписывает ID слота отправителя
   client.lastState = copy;
   broadcastBinary(client.room, copy, client);

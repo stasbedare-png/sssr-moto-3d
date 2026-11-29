@@ -207,6 +207,12 @@
       if (this.airborne || this.kickTimer > 0 || Math.abs(this.speed) > 2.2) return false;
       this.kickTimer = this.kickDuration;
       this.kickFired = false;
+      if (this.onKickStart) {
+        const st = this.getBikeState();
+        const is2T = !!this.bikeSpec.twoStroke;
+        const ok = st.fuel > 0.05 && (!is2T || st.cpgHealth > 0.5);
+        this.onKickStart(ok);
+      }
       return true;
     }
 
@@ -619,6 +625,7 @@
             this.shiftDir = dir;
             this.shiftTimer = this.shiftDuration;
             this.shiftCooldown = 0.28;
+            if (this.onGearShift) this.onGearShift(dir);
           }
         }
         if (newGear > 0 && (this.gear > 0 || this.gear === 0)) {

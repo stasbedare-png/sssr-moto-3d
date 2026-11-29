@@ -3452,6 +3452,47 @@
     headlightSpot.target = spotTarget;
     forkGroup.add(headlightSpot);
 
+    // Визуальный луч света и ореол фары (отчётливо видны на встречных и попутных байках днём и ночью)
+    const beamGeo = new THREE.CylinderGeometry(0.095, 1.05, 4.4, 16, 4, true);
+    beamGeo.translate(0, -2.2, 0);
+    beamGeo.rotateX(Math.PI / 2);
+    const bPos = beamGeo.attributes.position;
+    const bCols = new Float32Array(bPos.count * 3);
+    for (let bi = 0; bi < bPos.count; bi++) {
+      const bz = bPos.getZ(bi);
+      const fade = Math.pow(Math.max(0, 1 - Math.abs(bz) / 4.4), 1.65);
+      bCols[bi * 3] = fade;
+      bCols[bi * 3 + 1] = fade;
+      bCols[bi * 3 + 2] = fade;
+    }
+    beamGeo.setAttribute('color', new THREE.BufferAttribute(bCols, 3));
+    const headlightBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xffe9a6,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.065,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const headlightBeam = new THREE.Mesh(beamGeo, headlightBeamMat);
+    headlightBeam.position.set(0, hlY, hlZ - 0.05);
+    headlightBeam.rotation.x = -0.055;
+    forkGroup.add(headlightBeam);
+
+    const headlightHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0be,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    const headlightHalo = new THREE.Mesh(new THREE.CircleGeometry(0.165, 16), headlightHaloMat);
+    headlightHalo.rotation.y = Math.PI;
+    headlightHalo.position.set(0, hlY, hlZ - 0.044);
+    forkGroup.add(headlightHalo);
+
     // Жгут проводки от фары и приборки к раме + трос привода спидометра к переднему колесу
     const hlLoom = new THREE.Mesh(
       new THREE.TubeGeometry(
@@ -3722,7 +3763,22 @@
           }
         }
         if (r.scarfGroup) r.scarfGroup.visible = (!firstPersonActive && lastScarf !== 'none');
+        if (firstPersonActive) {
+          headlightBeam.visible = false;
+          headlightHalo.visible = false;
+        }
       },
+      setHeadlightState: function (on, isNight) {
+        const active = !!on;
+        headlightLensMat.emissiveIntensity = active ? (isNight ? 2.2 : 1.7) : 0.0;
+        headlightLensMat.color.setHex(active ? 0xfff5d4 : 0x555b62);
+        headlightBeamMat.opacity = isNight ? 0.22 : 0.065;
+        headlightHaloMat.opacity = isNight ? 0.42 : 0.22;
+        headlightBeam.visible = active && !firstPersonActive;
+        headlightHalo.visible = active && !firstPersonActive;
+      },
+      headlightPosLocal: new THREE.Vector3(0, hlY, hlZ - 0.08),
+      headlightTargetLocal: new THREE.Vector3(0, -1.2, -22),
       updateRiderPose: function (steerAngle, leanAngle, speedMs, dt, inMenu, poseExtras) {
         if (riderGroup.userData.refs && riderGroup.userData.refs.updatePose) {
           riderGroup.userData.refs.updatePose(steerAngle, leanAngle, speedMs, dt, inMenu, poseExtras);

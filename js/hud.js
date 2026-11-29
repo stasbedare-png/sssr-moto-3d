@@ -77,6 +77,7 @@
       this.airHideTimer = 0;
       this.mapStatic = this.buildStaticMinimap();
       this.setupMenuUI();
+      document.body.classList.add('menu-open');
     }
 
     getActiveTab() {
@@ -455,6 +456,16 @@
         qualBtn.textContent = 'Графика: ' + (hi ? 'Высокая' : 'Средняя');
       });
 
+      const touchBtn = document.getElementById('btn-touch-toggle');
+      if (touchBtn) {
+        touchBtn.addEventListener('click', () => {
+          if (!this.callbacks.onCycleTouchMode) return;
+          const mode = this.callbacks.onCycleTouchMode();
+          const labels = { auto: 'АВТО', on: 'ВКЛ', off: 'ВЫКЛ' };
+          touchBtn.textContent = 'Сенсор (Телефон): ' + (labels[mode] || 'АВТО');
+        });
+      }
+
       document.querySelectorAll('#map-buttons .pill-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (this.callbacks.onSetMapMode) {
@@ -806,6 +817,10 @@
 
     setGarageVisible(visible) {
       this.garageOverlay.style.display = visible ? 'flex' : 'none';
+      document.body.classList.toggle('menu-open', !!visible);
+      if (this.callbacks.onMenuVisibilityChange) {
+        this.callbacks.onMenuVisibilityChange(!!visible);
+      }
     }
 
     isGarageVisible() {
@@ -1000,6 +1015,8 @@
       this.surfEl.textContent = SURFACE_NAMES[physics.surface] || 'Дорога';
 
       this.headEl.className = 'dash-ind' + (headlightOn ? ' on-blue' : '');
+      const tcLightBtn = document.getElementById('tc-light');
+      if (tcLightBtn) tcLightBtn.classList.toggle('on', !!headlightOn);
       this.gearEl.textContent = physics.gear === 0 ? 'N' : (physics.gear === -1 ? 'R' : String(physics.gear));
       this.bikeEl.textContent = physics.bikeSpec.name;
       this.odoEl.textContent = physics.odometerKm.toFixed(1) + ' км';

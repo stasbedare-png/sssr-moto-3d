@@ -13,6 +13,7 @@
   ];
 
   const LS_SERVER_KEY = 'sssr_moto_server_url';
+  const INTERP_DELAY_MS = 85;
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -20,6 +21,10 @@
 
   function clamp01(v) {
     return v < 0 ? 0 : (v > 1 ? 1 : v);
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
   }
 
   function lerpAngle(a, b, t) {
@@ -95,9 +100,7 @@
       base = (isLocal ? 'http://' : 'https://') + base;
     }
 
-    // Убираем возможный хвост /ws или /health
     base = base.replace(/\/(ws|health)$/i, '');
-
     const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
     return {
       httpOrigin: base,
@@ -179,32 +182,42 @@
         } catch (e) {}
       }
 
-      this.transport = 'none'; // none | ws | p2p
-      this.status = 'disconnected'; // disconnected | waking | connecting | waiting | connected | error
-      this.mode = 'idle';           // idle | ws_room | manual_host | manual_guest
+      this.transport = 'none';
+      this.status = 'disconnected';
+      this.mode = 'idle';
       this.statusText = 'Не подключено';
       this.roomCode = '';
       this.maxPlayers = MAX_PLAYERS;
       this.myPid = 0;
       this.pingMs = null;
 
-      // WebSocket (до 16 игроков)
       this.ws = null;
       this.wsConnectingAborted = false;
-      this.wsPingTimer = null;
 
-      // WebRTC P2P (резерв 1 на 1 без сервера)
       this.pc = null;
       this.stateCh = null;
       this.eventsCh = null;
       this.p2pTimeout = null;
 
       this.sendAccum = 0;
-      this.idleHeartbeatAccum = 0;
       this.pingAccum = 0;
       this._tmpTipVec = new THREE.Vector3();
+      this._tmpSpotPos = new THREE.Vector3();
+      this._tmpSpotTgt = new THREE.Vector3();
+      this._lastLocalPos = new THREE.Vector3(0, 0, 12);
 
-      // Пул 3D-моделей мотоциклов и карта активных игроков (pid -> peerObj)
+      // 3 постоянных SpotLight для фар ближайших игроков (без перекомпиляции шейдеров)
+      this.remoteSpots = [];
+      for (let i = 0; i < 3; i++) {
+        const spot = new THREE.SpotLight(0xffe9b5, 0, 72, Math.PI * 0.24, 0.45, 1.2);
+        spot.castShadow = false;
+        const tgt = new THREE.Object3D();
+        spot.target = tgt;
+        this.scene.add(tgt);
+        this.scene.add(spot);
+        this.remoteSpots.push({ spot, tgt });
+      }
+
       this.rigPool = { izh: [], ural: [], jawa: [], voskhod: [] };
       this.peers = new Map();
 
@@ -213,8 +226,8 @@
       this.onPeerDisconnected = null;
       this.onToast = null;
 
-      // Переиспользуемый буфер 44 байта для отправки состояния
-      this._txBuf = new ArrayBuffer(44);
+      // 48-байтный компактный бинарный буфер состояния
+      this._txBuf = new ArrayBuffer(48);
       this._txView = new DataView(this._txBuf);
     }
 
@@ -296,7 +309,8 @@
       let rig = bucket.pop();
       if (!rig) {
         rig = window.SovietMoto.buildBikeMesh(spec, this.textures);
-        if (rig.headlightSpot) rig.headlightSpot.visible = false; // Экономия GPU-источников света при 16 игроках
+        // Свой SpotLight у пулового байка отключён, свет создают 3 общих пуловых прожектора
+        if (rig.headlightSpot) rig.headlightSpot.visible = false;
         this.scene.add(rig.root);
       }
       rig.root.visible = false;
@@ -311,6 +325,12 @@
       if (bucket) bucket.push(rig);
     }
 
+    _turnOffRemoteSpots() {
+      for (let i = 0; i < this.remoteSpots.length; i++) {
+        this.remoteSpots[i].spot.intensity = 0;
+      }
+    }
+
     _createPeerEntry(pid, meta) {
       const m = meta || {};
       const peer = {
@@ -322,27 +342,30 @@
         frameHex: m.frameHex || '#181a1d',
         riderConfig: m.riderConfig || null,
         uralHasSidecar: m.uralHasSidecar !== false,
+        oilMl: m.oilMl !== undefined ? Number(m.oilMl) : 33,
+        cpgHealth: m.cpgHealth !== undefined ? Number(m.cpgHealth) : 100,
         hasState: false,
-        lastPacketAt: 0,
+        snapshots: [],
+        renderClock: 0,
+        kickTimer: 0,
+        kickSuccess: true,
+        kickSoundFired: false,
+        shiftTimer: 0,
+        shiftDir: 0,
         exhaustTimer: Math.random() * 0.08,
+        heatSmokeTimer: Math.random() * 0.15,
         dustTimer: Math.random() * 0.06,
         walkPhase: 0,
         rig: null,
         nameTag: createNameTagSprite(m.name || `Игрок ${pid + 1}`),
-        target: {
-          x: 0, y: 0, z: 12,
-          yaw: 0, pitch: 0, lean: 0, steer: 0,
-          speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, driftSlip: 0,
-          rpmNorm: 0.14, throttleTwist: 0, kickProgress: 0,
-          shiftProgress: 0, shiftDir: 0, footDownBlend: 1,
-          dirt: 0, headlightOn: true, braking: false, engineRunning: false,
-          gear: 0, surface: 'test_grid'
-        },
         cur: {
           x: 0, y: 0, z: 12,
           yaw: 0, pitch: 0, lean: 0, steer: 0,
           speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, driftSlip: 0,
-          rpmNorm: 0.14, throttleTwist: 0, dirt: 0
+          rpmNorm: 0.14, throttleTwist: 0, footDownBlend: 1, dirt: 0,
+          oilMl: 33, cpgHealth: 100,
+          headlightOn: true, braking: false, engineRunning: false,
+          gear: 0, surface: 'test_grid'
         }
       };
       this.peers.set(pid, peer);
@@ -367,6 +390,10 @@
     _clearAllPeers() {
       for (const pid of Array.from(this.peers.keys())) {
         this._removePeerEntry(pid);
+      }
+      this._turnOffRemoteSpots();
+      if (this.audio && this.audio.updateRemotePeers) {
+        this.audio.updateRemotePeers([]);
       }
     }
 
@@ -393,9 +420,7 @@
 
     _cleanupTransport() {
       this.wsConnectingAborted = true;
-      clearInterval(this.wsPingTimer);
       clearTimeout(this.p2pTimeout);
-      this.wsPingTimer = null;
       this.p2pTimeout = null;
 
       if (this.ws) {
@@ -458,15 +483,12 @@
       const targetRoom = String(opts.roomCode || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
       this._notifyStatus('waking', 'Пробуждаем сервер (на бесплатном Render до 30–50 сек)...');
 
-      // Мягко будим бесплатный Render через /health перед WebSocket-рукопожатием
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
         await fetch(urls.healthUrl, ctrl ? { signal: ctrl.signal, mode: 'cors' } : undefined);
         if (timer) clearTimeout(timer);
-      } catch (e) {
-        // Пробуем открыть WebSocket в любом случае
-      }
+      } catch (e) {}
       if (this.wsConnectingAborted) return;
 
       this._notifyStatus('connecting', 'Подключение к игровой комнате...');
@@ -523,11 +545,7 @@
 
     _handleWsJson(str) {
       let msg;
-      try {
-        msg = JSON.parse(str);
-      } catch (e) {
-        return;
-      }
+      try { msg = JSON.parse(str); } catch (e) { return; }
       if (!msg || typeof msg !== 'object') return;
 
       if (msg.t === 'err') {
@@ -574,14 +592,7 @@
           this._createPeerEntry(msg.pid, m);
           return;
         }
-        peer.name = (String(m.name || peer.name)).slice(0, 18);
-        peer.mapMode = m.mapMode === 'soviet' ? 'soviet' : 'test';
-        peer.bikeId = m.bikeId || peer.bikeId;
-        peer.bikeHex = m.bikeHex || peer.bikeHex;
-        peer.frameHex = m.frameHex || peer.frameHex;
-        peer.riderConfig = m.riderConfig || peer.riderConfig;
-        peer.uralHasSidecar = m.uralHasSidecar !== false;
-        this._syncPeerRig(peer);
+        this._applyMetaToPeer(peer, m);
         this._notifyStatus();
         return;
       }
@@ -603,16 +614,48 @@
         return;
       }
 
+      this._handlePeerEvent(msg, msg.pid);
+    }
+
+    _applyMetaToPeer(peer, m) {
+      peer.name = (String(m.name || peer.name)).slice(0, 18);
+      peer.mapMode = m.mapMode === 'soviet' ? 'soviet' : 'test';
+      peer.bikeId = m.bikeId || peer.bikeId;
+      peer.bikeHex = m.bikeHex || peer.bikeHex;
+      peer.frameHex = m.frameHex || peer.frameHex;
+      peer.riderConfig = m.riderConfig || peer.riderConfig;
+      peer.uralHasSidecar = m.uralHasSidecar !== false;
+      if (m.oilMl !== undefined) peer.oilMl = Number(m.oilMl);
+      if (m.cpgHealth !== undefined) peer.cpgHealth = Number(m.cpgHealth);
+      this._syncPeerRig(peer);
+    }
+
+    _handlePeerEvent(msg, pid) {
+      const peer = this.peers.get(pid);
+      if (!peer || !peer.hasState) return;
+      const curMap = this.world && this.world.getMapMode ? this.world.getMapMode() : 'test';
+      if (peer.mapMode !== curMap) return;
+      const dist = Math.hypot(peer.cur.x - this._lastLocalPos.x, peer.cur.z - this._lastLocalPos.z);
+
       if (msg.t === 'horn') {
-        const peer = this.peers.get(msg.pid);
-        if (peer && this.audio && this.audio.playHorn && peer.hasState) {
-          this.audio.playHorn();
+        if (this.audio && this.audio.playRemoteHorn) {
+          this.audio.playRemoteHorn(dist);
+        }
+      } else if (msg.t === 'kick') {
+        peer.kickTimer = 0.88;
+        peer.kickSuccess = !!msg.ok;
+        peer.kickSoundFired = false;
+      } else if (msg.t === 'shift') {
+        peer.shiftTimer = 0.38;
+        peer.shiftDir = Number(msg.dir) || 0;
+        if (this.audio && this.audio.playRemoteShift) {
+          this.audio.playRemoteShift(dist);
         }
       }
     }
 
     // -------------------------------------------------------------------------
-    // РЕЖИМ 2: ПРЯМОЙ P2P 1-НА-1 БЕЗ СЕРВЕРА (НА СЛУЧАЙ ОТСУТСТВИЯ СЕРВЕРА)
+    // РЕЖИМ 2: ПРЯМОЙ P2P 1-НА-1 БЕЗ СЕРВЕРА
     // -------------------------------------------------------------------------
     _createPeerConnection() {
       if (typeof RTCPeerConnection === 'undefined') {
@@ -678,14 +721,7 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.t === 'hello') {
         const peer = this.peers.get(100) || this._createPeerEntry(100, msg);
-        peer.name = (String(msg.name || 'Друг')).slice(0, 18);
-        peer.mapMode = msg.mapMode === 'soviet' ? 'soviet' : 'test';
-        peer.bikeId = msg.bikeId || peer.bikeId;
-        peer.bikeHex = msg.bikeHex || peer.bikeHex;
-        peer.frameHex = msg.frameHex || peer.frameHex;
-        peer.riderConfig = msg.riderConfig || peer.riderConfig;
-        peer.uralHasSidecar = msg.uralHasSidecar !== false;
-        this._syncPeerRig(peer);
+        this._applyMetaToPeer(peer, msg);
         this._notifyStatus('connected', `P2P: ${peer.name}${this.pingMs ? ` (${this.pingMs} мс)` : ''}`);
       } else if (msg.t === 'ping') {
         this._sendControlJson({ t: 'pong', ts: msg.ts });
@@ -693,8 +729,8 @@
         this.pingMs = Math.max(1, Math.round(performance.now() - (msg.ts || performance.now())));
         const peer = this.peers.get(100);
         this._notifyStatus('connected', `P2P: ${peer ? peer.name : 'Друг'} (${this.pingMs} мс)`);
-      } else if (msg.t === 'horn') {
-        if (this.audio && this.audio.playHorn) this.audio.playHorn();
+      } else {
+        this._handlePeerEvent(msg, 100);
       }
     }
 
@@ -780,7 +816,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // ОБЩИЙ БИНАРНЫЙ ПРОТОКОЛ СОСТОЯНИЯ (44 БАЙТА) И СОБЫТИЯ
+    // ПРОТОКОЛ СОСТОЯНИЯ (48 БАЙТ) И МГНОВЕННЫЕ СОБЫТИЯ (ГУДОК, КИК, КПП)
     // -------------------------------------------------------------------------
     _sendControlJson(obj) {
       if (!this.isConnected() && obj.t !== 'join') return false;
@@ -808,7 +844,9 @@
           bikeHex: localInfo.bikeHex,
           frameHex: localInfo.frameHex,
           riderConfig: localInfo.riderConfig ? Object.assign({}, localInfo.riderConfig) : null,
-          uralHasSidecar: localInfo.uralHasSidecar !== false
+          uralHasSidecar: localInfo.uralHasSidecar !== false,
+          oilMl: localInfo.oilMl !== undefined ? Number(localInfo.oilMl) : 33,
+          cpgHealth: localInfo.cpgHealth !== undefined ? Number(localInfo.cpgHealth) : 100
         };
       }
       if (!this.isConnected() || !this._lastLocalInfo) return;
@@ -818,6 +856,16 @@
     sendHorn() {
       if (!this.isConnected()) return;
       this._sendControlJson({ t: 'horn' });
+    }
+
+    sendKick(ok) {
+      if (!this.isConnected()) return;
+      this._sendControlJson({ t: 'kick', ok: !!ok });
+    }
+
+    sendShift(dir) {
+      if (!this.isConnected()) return;
+      this._sendControlJson({ t: 'shift', dir: Number(dir) || 0 });
     }
 
     _sendBinaryState(physics, headlightOn, braking, mapMode) {
@@ -859,6 +907,10 @@
       v.setUint8(38, Math.round(clamp01(physics.footDownBlend) * 255));
       v.setUint8(39, Math.round(clamp01(st.dirt || 0) * 255));
       v.setFloat32(40, physics.wheelSpin, true);
+      v.setUint8(44, Math.round(clamp(st.oilMl || 33, 5, 100)));
+      v.setUint8(45, Math.round(clamp(st.cpgHealth !== undefined ? st.cpgHealth : 100, 0, 100)));
+      v.setUint8(46, physics.throttleTwist > 0.04 ? 1 : 0);
+      v.setUint8(47, 0);
 
       if (this.transport === 'ws' && this.ws && this.ws.readyState === 1) {
         if (this.ws.bufferedAmount < 65536) {
@@ -887,55 +939,148 @@
 
       const flags = v.getUint8(2);
       const shiftBits = v.getUint8(3);
-      const t = peer.target;
+      const rxTime = performance.now();
 
-      t.engineRunning = !!(flags & 1);
-      t.headlightOn = !!(flags & 2);
-      t.braking = !!(flags & 4);
-      peer.uralHasSidecar = !!(flags & 8);
-      peer.mapMode = (flags & 16) ? 'test' : 'soviet';
-      t.gear = ((flags >> 5) & 0x7) - 2;
-      t.surface = SURFACES[shiftBits & 0x0f] || 'asphalt';
-      t.shiftDir = ((shiftBits >> 4) & 0x03) - 1;
+      const snap = {
+        rxTime,
+        engineRunning: !!(flags & 1),
+        headlightOn: !!(flags & 2),
+        braking: !!(flags & 4),
+        uralHasSidecar: !!(flags & 8),
+        mapMode: (flags & 16) ? 'test' : 'soviet',
+        gear: ((flags >> 5) & 0x7) - 2,
+        surface: SURFACES[shiftBits & 0x0f] || 'asphalt',
+        shiftDir: ((shiftBits >> 4) & 0x03) - 1,
+        x: v.getFloat32(4, true),
+        y: v.getFloat32(8, true),
+        z: v.getFloat32(12, true),
+        yaw: v.getFloat32(16, true),
+        pitch: v.getInt16(20, true) / 10000,
+        lean: v.getInt16(22, true) / 10000,
+        steer: v.getInt16(24, true) / 10000,
+        speed: v.getInt16(26, true) / 200,
+        frontComp: v.getInt16(28, true) / 10000,
+        rearComp: v.getInt16(30, true) / 10000,
+        driftSlip: v.getInt16(32, true) / 10000,
+        rpmNorm: v.getUint8(34) / 255,
+        throttleTwist: v.getUint8(35) / 255,
+        kickProgress: v.getUint8(36) / 255,
+        shiftProgress: v.getUint8(37) / 255,
+        footDownBlend: v.getUint8(38) / 255,
+        dirt: v.getUint8(39) / 255,
+        wheelSpin: v.getFloat32(40, true),
+        oilMl: buf.byteLength >= 46 ? v.getUint8(44) : peer.oilMl,
+        cpgHealth: buf.byteLength >= 46 ? v.getUint8(45) : peer.cpgHealth
+      };
 
-      t.x = v.getFloat32(4, true);
-      t.y = v.getFloat32(8, true);
-      t.z = v.getFloat32(12, true);
-      t.yaw = v.getFloat32(16, true);
-      t.pitch = v.getInt16(20, true) / 10000;
-      t.lean = v.getInt16(22, true) / 10000;
-      t.steer = v.getInt16(24, true) / 10000;
-      t.speed = v.getInt16(26, true) / 200;
-      t.frontComp = v.getInt16(28, true) / 10000;
-      t.rearComp = v.getInt16(30, true) / 10000;
-      t.driftSlip = v.getInt16(32, true) / 10000;
-      t.rpmNorm = v.getUint8(34) / 255;
-      t.throttleTwist = v.getUint8(35) / 255;
-      t.kickProgress = v.getUint8(36) / 255;
-      t.shiftProgress = v.getUint8(37) / 255;
-      t.footDownBlend = v.getUint8(38) / 255;
-      t.dirt = v.getUint8(39) / 255;
-      t.wheelSpin = v.getFloat32(40, true);
-      peer.lastPacketAt = performance.now();
+      peer.uralHasSidecar = snap.uralHasSidecar;
+      peer.mapMode = snap.mapMode;
+      peer.oilMl = snap.oilMl;
+      peer.cpgHealth = snap.cpgHealth;
+
+      // Резервный подхват кика/переключения, если событие пропустилось
+      if (snap.kickProgress > 0.05 && snap.kickProgress < 0.85 && peer.kickTimer <= 0) {
+        peer.kickTimer = 0.88 * (1 - snap.kickProgress);
+        peer.kickSuccess = true;
+        peer.kickSoundFired = snap.kickProgress >= 0.42;
+      }
+
+      peer.snapshots.push(snap);
+      if (peer.snapshots.length > 14) {
+        peer.snapshots.shift();
+      }
 
       if (!peer.hasState) {
         peer.hasState = true;
-        Object.assign(peer.cur, {
-          x: t.x, y: t.y, z: t.z, yaw: t.yaw,
-          pitch: t.pitch, lean: t.lean, steer: t.steer, speed: t.speed,
-          wheelSpin: t.wheelSpin, frontComp: t.frontComp, rearComp: t.rearComp,
-          driftSlip: t.driftSlip, rpmNorm: t.rpmNorm, throttleTwist: t.throttleTwist, dirt: t.dirt
-        });
+        peer.renderClock = rxTime - INTERP_DELAY_MS;
+        Object.assign(peer.cur, snap);
       }
     }
 
+    _samplePeerSnapshots(peer, dt) {
+      const snaps = peer.snapshots;
+      if (!snaps || snaps.length === 0) return null;
+      const latest = snaps[snaps.length - 1];
+
+      // Плавная фазовая подстройка локальных часов отрисовки на 85 мс позади потока пакетов
+      peer.renderClock += dt * 1000;
+      const desiredClock = latest.rxTime - INTERP_DELAY_MS;
+      const err = desiredClock - peer.renderClock;
+      if (Math.abs(err) > 260) {
+        peer.renderClock = desiredClock;
+      } else {
+        peer.renderClock += err * Math.min(1, dt * 3.2);
+      }
+
+      const tSample = peer.renderClock;
+      if (tSample <= snaps[0].rxTime) {
+        return snaps[0];
+      }
+      if (tSample >= latest.rxTime) {
+        const ex = Math.min(0.095, (tSample - latest.rxTime) / 1000);
+        const moveYaw = latest.yaw - latest.driftSlip * 0.65;
+        return Object.assign({}, latest, {
+          x: latest.x - Math.sin(moveYaw) * latest.speed * ex,
+          z: latest.z - Math.cos(moveYaw) * latest.speed * ex,
+          wheelSpin: latest.wheelSpin - (latest.speed * ex) / 0.34
+        });
+      }
+
+      let a = snaps[0];
+      let b = latest;
+      for (let i = 0; i < snaps.length - 1; i++) {
+        if (snaps[i].rxTime <= tSample && snaps[i + 1].rxTime >= tSample) {
+          a = snaps[i];
+          b = snaps[i + 1];
+          break;
+        }
+      }
+      const span = Math.max(1, b.rxTime - a.rxTime);
+      const u = clamp01((tSample - a.rxTime) / span);
+      const jump = Math.hypot(b.x - a.x, b.z - a.z);
+      if (jump > 10) return b;
+
+      return {
+        x: lerp(a.x, b.x, u),
+        y: lerp(a.y, b.y, u),
+        z: lerp(a.z, b.z, u),
+        yaw: lerpAngle(a.yaw, b.yaw, u),
+        pitch: lerp(a.pitch, b.pitch, u),
+        lean: lerp(a.lean, b.lean, u),
+        steer: lerp(a.steer, b.steer, u),
+        speed: lerp(a.speed, b.speed, u),
+        frontComp: lerp(a.frontComp, b.frontComp, u),
+        rearComp: lerp(a.rearComp, b.rearComp, u),
+        driftSlip: lerp(a.driftSlip, b.driftSlip, u),
+        rpmNorm: lerp(a.rpmNorm, b.rpmNorm, u),
+        throttleTwist: lerp(a.throttleTwist, b.throttleTwist, u),
+        footDownBlend: lerp(a.footDownBlend, b.footDownBlend, u),
+        dirt: lerp(a.dirt, b.dirt, u),
+        wheelSpin: lerp(a.wheelSpin, b.wheelSpin, u),
+        oilMl: b.oilMl,
+        cpgHealth: b.cpgHealth,
+        headlightOn: b.headlightOn,
+        braking: b.braking,
+        engineRunning: b.engineRunning,
+        gear: b.gear,
+        surface: b.surface
+      };
+    }
+
     // -------------------------------------------------------------------------
-    // ЕЖЕКАДРОВОЕ ОБНОВЛЕНИЕ ВСЕХ УЧАСТНИКОВ КОМНАТЫ (ДО 16 ИГРОКОВ)
+    // ЕЖЕКАДРОВОЕ ОБНОВЛЕНИЕ ВСЕХ ИГРОКОВ, СВЕТА ФАР, ДЫМА И ЗВУКОВ
     // -------------------------------------------------------------------------
     update(dt, physics, headlightOn, braking, isNight, worldMapMode) {
+      this._lastLocalPos.copy(physics.pos);
+
       if (this.isConnected()) {
-        const isIdle = Math.abs(physics.speed) < 0.08 && Math.abs(physics.steerAngle) < 0.01 && physics.kickTimer <= 0 && physics.throttleTwist < 0.02;
-        const interval = isIdle ? 0.45 : 0.064; // ~15.5 Гц при езде, ~2 Гц на стоянке
+        const animBusy =
+          physics.kickTimer > 0 ||
+          physics.shiftTimer > 0 ||
+          (physics.footDownBlend > 0.02 && physics.footDownBlend < 0.98) ||
+          physics.rpmNorm > 0.19;
+        const isIdle = !animBusy && Math.abs(physics.speed) < 0.05 && Math.abs(physics.steerAngle) < 0.01 && physics.throttleTwist < 0.02;
+        const interval = isIdle ? 0.36 : 0.045; // ~22 Гц при езде и анимациях!
         this.sendAccum += dt;
         if (this.sendAccum >= interval) {
           this.sendAccum = 0;
@@ -948,7 +1093,9 @@
         }
       }
 
-      const nowMs = performance.now();
+      const audioList = [];
+      const lightCandidates = [];
+
       for (const peer of this.peers.values()) {
         const sameMap = peer.mapMode === worldMapMode;
         const rig = peer.rig;
@@ -959,42 +1106,76 @@
           continue;
         }
 
+        const sample = this._samplePeerSnapshots(peer, dt);
+        if (!sample) {
+          rig.root.visible = false;
+          continue;
+        }
+
         rig.root.visible = true;
         peer.nameTag.sprite.visible = true;
 
-        const t = peer.target;
         const cur = peer.cur;
-        const age = Math.min(0.11, Math.max(0, (nowMs - peer.lastPacketAt) / 1000));
-        const moveYaw = t.yaw - t.driftSlip * 0.65;
-        const predX = t.x - Math.sin(moveYaw) * t.speed * age;
-        const predZ = t.z - Math.cos(moveYaw) * t.speed * age;
-
-        const jumpDist = Math.hypot(predX - cur.x, predZ - cur.z);
-        const sm = Math.min(1, dt * 15);
-        if (jumpDist > 12) {
-          cur.x = predX; cur.y = t.y; cur.z = predZ;
-          cur.yaw = t.yaw; cur.pitch = t.pitch; cur.lean = t.lean; cur.steer = t.steer;
-          cur.wheelSpin = t.wheelSpin;
+        const jumpDist = Math.hypot(sample.x - cur.x, sample.z - cur.z);
+        const posSm = Math.min(1, dt * 24);
+        if (jumpDist > 10) {
+          cur.x = sample.x; cur.y = sample.y; cur.z = sample.z;
+          cur.yaw = sample.yaw; cur.pitch = sample.pitch; cur.lean = sample.lean; cur.steer = sample.steer;
+          cur.wheelSpin = sample.wheelSpin;
         } else {
-          cur.x += (predX - cur.x) * sm;
-          cur.y += (t.y - cur.y) * sm;
-          cur.z += (predZ - cur.z) * sm;
-          cur.yaw = lerpAngle(cur.yaw, t.yaw, sm);
-          cur.pitch += (t.pitch - cur.pitch) * sm;
-          cur.lean += (t.lean - cur.lean) * sm;
-          cur.steer += (t.steer - cur.steer) * sm;
-          cur.wheelSpin += (t.wheelSpin - cur.wheelSpin) * sm;
+          cur.x = lerp(cur.x, sample.x, posSm);
+          cur.y = lerp(cur.y, sample.y, posSm);
+          cur.z = lerp(cur.z, sample.z, posSm);
+          cur.yaw = lerpAngle(cur.yaw, sample.yaw, posSm);
+          cur.pitch = lerp(cur.pitch, sample.pitch, posSm);
+          cur.lean = lerp(cur.lean, sample.lean, posSm);
+          cur.steer = lerp(cur.steer, sample.steer, posSm);
+          // Плавное 60-FPS вращение колеса с мягкой подстройкой фазы
+          cur.wheelSpin -= (cur.speed * dt) / 0.34;
+          if (Math.abs(sample.wheelSpin - cur.wheelSpin) > 6.0) {
+            cur.wheelSpin = sample.wheelSpin;
+          } else {
+            cur.wheelSpin += (sample.wheelSpin - cur.wheelSpin) * Math.min(1, dt * 7);
+          }
         }
-        cur.speed += (t.speed - cur.speed) * sm;
-        cur.frontComp += (t.frontComp - cur.frontComp) * sm;
-        cur.rearComp += (t.rearComp - cur.rearComp) * sm;
-        cur.driftSlip += (t.driftSlip - cur.driftSlip) * sm;
-        cur.rpmNorm += (t.rpmNorm - cur.rpmNorm) * sm;
-        cur.throttleTwist += (t.throttleTwist - cur.throttleTwist) * sm;
-        cur.dirt += (t.dirt - cur.dirt) * Math.min(1, dt * 6);
+        cur.speed = lerp(cur.speed, sample.speed, posSm);
+        cur.frontComp = lerp(cur.frontComp, sample.frontComp, posSm);
+        cur.rearComp = lerp(cur.rearComp, sample.rearComp, posSm);
+        cur.driftSlip = lerp(cur.driftSlip, sample.driftSlip, posSm);
+        cur.rpmNorm = lerp(cur.rpmNorm, sample.rpmNorm, Math.min(1, dt * 14));
+        cur.throttleTwist = lerp(cur.throttleTwist, sample.throttleTwist, Math.min(1, dt * 16));
+        cur.footDownBlend = lerp(cur.footDownBlend, sample.footDownBlend, Math.min(1, dt * 14));
+        cur.dirt = lerp(cur.dirt, sample.dirt, Math.min(1, dt * 8));
+        cur.oilMl = sample.oilMl;
+        cur.cpgHealth = sample.cpgHealth;
+        cur.headlightOn = sample.headlightOn;
+        cur.braking = sample.braking;
+        cur.engineRunning = sample.engineRunning;
+        cur.gear = sample.gear;
+        cur.surface = sample.surface;
 
         if (cur.speed < -0.25) peer.walkPhase += Math.abs(cur.speed) * 4.5 * dt;
         else peer.walkPhase = 0;
+
+        const distToMe = Math.hypot(cur.x - physics.pos.x, cur.z - physics.pos.z);
+
+        // Локальная 60-FPS анимация кикстартера и переключения передач
+        let kickProgress = 0;
+        if (peer.kickTimer > 0) {
+          peer.kickTimer = Math.max(0, peer.kickTimer - dt);
+          kickProgress = 1 - peer.kickTimer / 0.88;
+          if (kickProgress >= 0.42 && !peer.kickSoundFired) {
+            peer.kickSoundFired = true;
+            if (this.audio && this.audio.playRemoteKickstart) {
+              this.audio.playRemoteKickstart(peer.kickSuccess, distToMe, rig.spec.audioProfile);
+            }
+          }
+        }
+        let shiftProgress = 0;
+        if (peer.shiftTimer > 0) {
+          peer.shiftTimer = Math.max(0, peer.shiftTimer - dt);
+          shiftProgress = 1 - peer.shiftTimer / 0.38;
+        }
 
         const chassisLiftY = 0.34 * (1 - Math.cos(cur.pitch));
         rig.root.position.set(cur.x, cur.y, cur.z);
@@ -1011,36 +1192,82 @@
         if (rig.setDirtLevel) rig.setDirtLevel(cur.dirt);
         if (rig.updateThrottle) rig.updateThrottle(cur.throttleTwist);
 
-        const clutchPull = t.shiftProgress > 0 ? Math.sin(t.shiftProgress * Math.PI) : 0;
-        if (rig.updateShiftControls) rig.updateShiftControls(t.shiftProgress, t.shiftDir, clutchPull);
-        if (rig.updateKickstarter) rig.updateKickstarter(t.kickProgress);
+        const clutchPull = shiftProgress > 0 ? Math.sin(shiftProgress * Math.PI) : 0;
+        if (rig.updateShiftControls) rig.updateShiftControls(shiftProgress, peer.shiftDir, clutchPull);
+        if (rig.updateKickstarter) rig.updateKickstarter(kickProgress);
 
         if (rig.updateRiderPose) {
           rig.updateRiderPose(cur.steer, cur.lean, cur.speed, dt, false, {
-            standBlend: t.footDownBlend,
+            standBlend: cur.footDownBlend,
             footGroundDeltaY: 0,
             walkPhase: peer.walkPhase,
-            shiftProgress: t.shiftProgress,
-            shiftDir: t.shiftDir,
-            kickProgress: t.kickProgress,
+            shiftProgress,
+            shiftDir: peer.shiftDir,
+            kickProgress,
             pitchAngle: cur.pitch
           });
         }
         if (rig.updateMudflaps) {
-          rig.updateMudflaps(cur.speed, dt, t.surface, t.engineRunning ? cur.rpmNorm : 0);
+          rig.updateMudflaps(cur.speed, dt, cur.surface, cur.engineRunning ? cur.rpmNorm : 0);
         }
         if (rig.updateInstruments) {
-          rig.updateInstruments(Math.abs(cur.speed) * 3.6, cur.rpmNorm, t.gear, t.headlightOn, isNight, t.engineRunning);
+          rig.updateInstruments(Math.abs(cur.speed) * 3.6, cur.rpmNorm, cur.gear, cur.headlightOn, isNight, cur.engineRunning);
         }
 
-        rig.tailLightMat.emissiveIntensity = t.braking ? 2.4 : 0.75;
-        rig.headlightLensMat.emissiveIntensity = t.headlightOn ? 1.6 : 0.1;
+        rig.tailLightMat.emissiveIntensity = cur.braking ? 2.4 : 0.75;
+        if (rig.setHeadlightState) {
+          rig.setHeadlightState(cur.headlightOn, isNight);
+        } else {
+          rig.headlightLensMat.emissiveIntensity = cur.headlightOn ? 1.7 : 0.05;
+        }
 
-        const distToMe = Math.hypot(cur.x - physics.pos.x, cur.z - physics.pos.z);
-        if (distToMe < 65 && this.particles) {
-          if (t.engineRunning) {
+        if (cur.headlightOn && distToMe < 72) {
+          lightCandidates.push({ dist: distToMe, rig });
+        }
+
+        // Данные для синтезатора звука соседних мотоциклов
+        audioList.push({
+          dist: distToMe,
+          rpmNorm: cur.rpmNorm,
+          throttle: cur.throttleTwist,
+          engineRunning: cur.engineRunning,
+          profile: rig.spec.audioProfile,
+          oilMl: cur.oilMl,
+          cpgHealth: cur.cpgHealth
+        });
+
+        // Дым выхлопа (с полным учётом пропорции 2Т масла и перегрева ЦПГ!) и пыль под колёсами
+        if (distToMe < 85 && this.particles) {
+          const is2T = !!rig.spec.twoStroke;
+          const throttleOn = cur.throttleTwist > 0.08;
+          if (cur.engineRunning) {
+            let exRate = is2T ? (throttleOn ? 0.05 : 0.095) : 0.16;
+            let smokeScale = 0.11;
+            let smokeLife = 0.40;
+            let smokeGrow = 1.6;
+            let smokeOpacity = 0.32;
+            let smokeColor = is2T ? 0xc8d2dc : 0xdad8d2;
+
+            if (is2T) {
+              if (cur.oilMl >= 42) {
+                const over = Math.min(1, (cur.oilMl - 42) / 58);
+                exRate = (throttleOn ? 0.042 : 0.07) * (1 - over * 0.52);
+                smokeScale = 0.15 + over * 0.24;
+                smokeLife = 0.52 + over * 0.75;
+                smokeGrow = 1.9 + over * 1.4;
+                smokeOpacity = 0.42 + over * 0.34;
+                smokeColor = 0xdce6f2;
+              } else if (cur.oilMl < 22) {
+                const under = Math.max(0.15, cur.oilMl / 22);
+                exRate = (throttleOn ? 0.09 : 0.16) / under;
+                smokeScale = 0.075;
+                smokeLife = 0.26;
+                smokeOpacity = 0.16;
+              }
+            }
+
             peer.exhaustTimer += dt;
-            if (peer.exhaustTimer >= 0.11 && rig.exhaustTips && rig.exhaustTips.length > 0) {
+            if (peer.exhaustTimer >= exRate && rig.exhaustTips && rig.exhaustTips.length > 0) {
               peer.exhaustTimer = 0;
               rig.root.updateMatrixWorld(true);
               const backX = Math.sin(cur.yaw);
@@ -1053,32 +1280,81 @@
                   this._tmpTipVec.x + backX * 0.05,
                   this._tmpTipVec.y,
                   this._tmpTipVec.z + backZ * 0.05,
-                  backX * 2.0,
-                  0.4,
-                  backZ * 2.0,
-                  rig.spec.twoStroke ? 0xc8d2dc : 0xdad8d2,
-                  0.10,
-                  0.36,
-                  1.5,
-                  0.26
+                  backX * 2.1 + (Math.random() - 0.5) * 0.35,
+                  0.38 + Math.random() * 0.30,
+                  backZ * 2.1 + (Math.random() - 0.5) * 0.35,
+                  smokeColor,
+                  smokeScale,
+                  smokeLife,
+                  smokeGrow,
+                  smokeOpacity
+                );
+              }
+            }
+
+            if (is2T && cur.cpgHealth < 45) {
+              peer.heatSmokeTimer += dt;
+              const hRate = cur.cpgHealth < 15 ? 0.11 : 0.24;
+              if (peer.heatSmokeTimer >= hRate) {
+                peer.heatSmokeTimer = 0;
+                this.particles.spawn(
+                  cur.x + (Math.random() - 0.5) * 0.12,
+                  cur.y + 0.68,
+                  cur.z + (Math.random() - 0.5) * 0.12,
+                  (Math.random() - 0.5) * 0.4,
+                  1.1 + Math.random() * 0.5,
+                  (Math.random() - 0.5) * 0.4,
+                  0x4b4e54,
+                  0.14,
+                  0.65,
+                  1.8,
+                  0.42
                 );
               }
             }
           }
+
           const speedKmh = Math.abs(cur.speed) * 3.6;
           peer.dustTimer += dt;
-          if (speedKmh > 14 && peer.dustTimer >= 0.08) {
+          if (speedKmh > 14 && peer.dustTimer >= 0.07) {
             peer.dustTimer = 0;
             const backX = Math.sin(cur.yaw);
             const backZ = Math.cos(cur.yaw);
-            if (t.surface === 'dirt' || t.surface === 'sand' || t.surface === 'grass') {
-              const col = t.surface === 'sand' ? 0xd9c28f : 0x9c8260;
+            if (cur.surface === 'dirt' || cur.surface === 'sand' || cur.surface === 'grass') {
+              const col = cur.surface === 'sand' ? 0xd9c28f : 0x9c8260;
               this.particles.spawn(cur.x + backX * 0.85, cur.y + 0.18, cur.z + backZ * 0.85, (Math.random() - 0.5) * 1.2, 0.85, (Math.random() - 0.5) * 1.2, col, 0.45, 0.5, 1.9);
-            } else if (t.surface === 'water') {
+            } else if (cur.surface === 'water') {
               this.particles.spawn(cur.x + backX * 0.6, cur.y + 0.25, cur.z + backZ * 0.6, (Math.random() - 0.5) * 2.0, 2.0, (Math.random() - 0.5) * 2.0, 0xcde8f5, 0.42, 0.45, 1.7);
             }
           }
         }
+      }
+
+      // Направляем до 3 реальных SpotLight на фары ближайших игроков
+      lightCandidates.sort((a, b) => a.dist - b.dist);
+      for (let i = 0; i < this.remoteSpots.length; i++) {
+        const slot = this.remoteSpots[i];
+        const cand = lightCandidates[i];
+        if (!cand || !cand.rig.forkGroup) {
+          slot.spot.intensity = 0;
+          continue;
+        }
+        const r = cand.rig;
+        r.root.updateMatrixWorld(true);
+        if (r.headlightPosLocal) this._tmpSpotPos.copy(r.headlightPosLocal).applyMatrix4(r.forkGroup.matrixWorld);
+        else this._tmpSpotPos.set(0, 0.8, -0.6).applyMatrix4(r.forkGroup.matrixWorld);
+
+        if (r.headlightTargetLocal) this._tmpSpotTgt.copy(r.headlightTargetLocal).applyMatrix4(r.forkGroup.matrixWorld);
+        else this._tmpSpotTgt.set(0, -1.2, -22).applyMatrix4(r.forkGroup.matrixWorld);
+
+        slot.spot.position.copy(this._tmpSpotPos);
+        slot.tgt.position.copy(this._tmpSpotTgt);
+        slot.spot.intensity = isNight ? 4.8 : 2.0;
+      }
+
+      // Обновляем звук двигателей ближайших игроков
+      if (this.audio && this.audio.updateRemotePeers) {
+        this.audio.updateRemotePeers(audioList);
       }
     }
 

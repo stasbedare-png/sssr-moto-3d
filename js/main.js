@@ -250,13 +250,16 @@
 
     function buildLocalIdentity() {
       const c = bikeColors[currentBikeId];
+      const st = physics.getBikeState(currentBikeId);
       return {
         mapMode: world.getMapMode ? world.getMapMode() : 'test',
         bikeId: currentBikeId,
         bikeHex: c.bikeHex,
         frameHex: c.frameHex,
         riderConfig,
-        uralHasSidecar: physics.uralHasSidecar
+        uralHasSidecar: physics.uralHasSidecar,
+        oilMl: st ? st.oilMl : 33,
+        cpgHealth: st ? st.cpgHealth : 100
       };
     }
 
@@ -371,13 +374,16 @@
       },
       onOilChange: (ml) => {
         physics.setOilMixture(ml);
+        pushLocalOnlineState();
       },
       onRefuel: (ml) => {
         physics.refuelCurrentBike(ml);
+        pushLocalOnlineState();
         hud.showToast('Бак заправлен (' + (bikeRig.spec.twoStroke ? `смесь ${ml} мл/л` : 'АИ-76') + ')');
       },
       onRepairCpg: () => {
         physics.repairCpg();
+        pushLocalOnlineState();
         hud.showToast('ЦПГ перебрана: ресурс 100%!');
       },
       onWashBike: () => {
@@ -479,6 +485,10 @@
         renderer.setPixelRatio(highQuality ? Math.min(window.devicePixelRatio || 1, 2) : 1);
         return highQuality;
       },
+      onCycleTouchMode: () => cycleTouchMode(),
+      onMenuVisibilityChange: (visible) => {
+        if (visible) clearTouchInputs();
+      },
       onSetMapMode: (mode) => switchMapMode(mode),
       onSetTime: (mode) => applyTimeOfDay(mode),
       onTeleport: (spawnId) => {
@@ -512,6 +522,8 @@
     physics.onKickFail = (attempt, needed, cpgHealth) => {
       hud.showToast(`Износ ЦПГ (${Math.round(cpgHealth)}%): не схватил (${attempt}/${needed}) — дёрните ещё!`);
     };
+    physics.onKickStart = (ok) => multiplayer.sendKick(ok);
+    physics.onGearShift = (dir) => multiplayer.sendShift(dir);
 
     multiplayer.onStatusChange = (snap) => hud.updateOnlineUI(snap);
     multiplayer.onToast = (txt) => hud.showToast(txt);
@@ -530,8 +542,9 @@
     hud.updateOnlineUI(multiplayer.getStatusSnapshot());
     pushLocalOnlineState();
 
-    // Свободный осмотр мышью вокруг мотоцикла и вращение головой от 1-го лица
+    // Свободный осмотр мышью / пальцем вокруг мотоцикла и вращение головой от 1-го лица
     let dragOrbitActive = false;
+    let camPointerId = null;
     let dragLastX = 0;
     let dragLastY = 0;
     let orbitYawOffset = 0;
@@ -576,9 +589,13 @@
     canvas.addEventListener('contextmenu', (e) => {
       if (cameraMode === 2 && !hud.isGarageVisible()) e.preventDefault();
     });
-    canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0 || (e.button === 2 && cameraMode === 2 && !hud.isGarageVisible())) {
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0 && !(e.button === 2 && cameraMode === 2 && !hud.isGarageVisible())) {
+        return;
+      }
+      if (camPointerId === null) {
         dragOrbitActive = true;
+        camPointerId = e.pointerId;
         dragLastX = e.clientX;
         dragLastY = e.clientY;
       }
@@ -592,9 +609,9 @@
       if (!hud.isGarageVisible()) return;
       orbitZoomOffset = Math.max(-0.9, Math.min(1.4, orbitZoomOffset + Math.sign(e.deltaY) * 0.16));
     }, { passive: true });
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       const lockedFp = (document.pointerLockElement === canvas && cameraMode === 2 && !hud.isGarageVisible());
-      if (!dragOrbitActive && !lockedFp) return;
+      if (!lockedFp && (!dragOrbitActive || e.pointerId !== camPointerId)) return;
 
       const dx = lockedFp ? (e.movementX || 0) : (e.clientX - dragLastX);
       const dy = lockedFp ? (e.movementY || 0) : (e.clientY - dragLastY);
@@ -609,14 +626,222 @@
         orbitPitchOffset = Math.max(-0.3, Math.min(0.65, orbitPitchOffset + dy * 0.005));
       }
     });
-    window.addEventListener('mouseup', () => {
-      dragOrbitActive = false;
-    });
+    const endCamDrag = (e) => {
+      if (camPointerId === null || e.pointerId === camPointerId) {
+        dragOrbitActive = false;
+        camPointerId = null;
+      }
+    };
+    window.addEventListener('pointerup', endCamDrag);
+    window.addEventListener('pointercancel', endCamDrag);
 
+    // Пинч двумя пальцами по холсту для зума в меню предпросмотра
+    let pinchStartDist = 0;
+    let pinchStartZoom = 0;
+    canvas.addEventListener('touchstart', (e) => {
+      if (hud.isGarageVisible() && e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartZoom = orbitZoomOffset;
+      }
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+      if (hud.isGarageVisible() && e.touches.length === 2 && pinchStartDist > 10) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const d = Math.hypot(dx, dy);
+        orbitZoomOffset = Math.max(-0.9, Math.min(1.4, pinchStartZoom - (d - pinchStartDist) * 0.006));
+      }
+    }, { passive: true });
+
+    const keyInput = {
+      up: false, down: false, left: false, right: false, space: false, shift: false,
+      lookLeft: false, lookRight: false
+    };
+    const touchInput = {
+      up: false, down: false, left: false, right: false, space: false, boost: false
+    };
     const input = {
       up: false, down: false, left: false, right: false, space: false, shift: false,
       lookLeft: false, lookRight: false
     };
+
+    function syncCombinedInput() {
+      input.up = keyInput.up || touchInput.up || touchInput.boost;
+      input.down = keyInput.down || touchInput.down;
+      input.left = keyInput.left || touchInput.left;
+      input.right = keyInput.right || touchInput.right;
+      input.space = keyInput.space || touchInput.space;
+      input.shift = keyInput.shift || touchInput.boost;
+      input.lookLeft = keyInput.lookLeft;
+      input.lookRight = keyInput.lookRight;
+    }
+
+    function cycleCameraMode() {
+      cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
+      orbitYawOffset = 0;
+      orbitPitchOffset = 0;
+      resetHeadLook();
+      if (cameraMode !== 2) releasePointerLock();
+      hud.showToast(CAMERA_MODES[cameraMode]);
+    }
+
+    function toggleHeadlightAction() {
+      headlightOn = !headlightOn;
+      hud.showToast(headlightOn ? 'Фара включена' : 'Фара выключена');
+    }
+
+    function triggerHornAction() {
+      audio.init();
+      audio.playHorn();
+      multiplayer.sendHorn();
+    }
+
+    function triggerKickOrStopAction() {
+      audio.init();
+      if (physics.engineStarted) {
+        if (Math.abs(physics.speed) < 2.2) {
+          physics.toggleEngine();
+          hud.showToast('Двигатель заглушён ([K] или [W] — кикстартер)');
+        } else {
+          hud.showToast('Остановитесь, чтобы заглушить двигатель');
+        }
+      } else if (physics.triggerKickstart()) {
+        hud.showToast('Заводим кикстартером!');
+      }
+    }
+
+    // Режим сенсорного управления для телефонов и планшетов
+    let touchPref = 'auto'; // auto | on | off
+    let seenTouch = false;
+
+    function isTouchDeviceDetected() {
+      return seenTouch ||
+        ('ontouchstart' in window) ||
+        ((navigator.maxTouchPoints || 0) > 0) ||
+        !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    }
+
+    function updateTouchModeClass() {
+      const enabled = touchPref === 'on' ? true : (touchPref === 'off' ? false : isTouchDeviceDetected());
+      document.body.classList.toggle('touch-mode', enabled);
+      return enabled;
+    }
+
+    function cycleTouchMode() {
+      const order = ['auto', 'on', 'off'];
+      touchPref = order[(order.indexOf(touchPref) + 1) % order.length];
+      const on = updateTouchModeClass();
+      if (!on) clearTouchInputs();
+      return touchPref;
+    }
+
+    const activeTouchPointers = new Map(); // pointerId -> { key, zone }
+    const steerPadEl = document.getElementById('touch-steer-pad');
+    const gasPadEl = document.getElementById('touch-gas-pad');
+    const touchKeyButtons = document.querySelectorAll('.touch-btn[data-key]');
+
+    function recomputeTouchInput() {
+      touchInput.up = false;
+      touchInput.down = false;
+      touchInput.left = false;
+      touchInput.right = false;
+      touchInput.space = false;
+      touchInput.boost = false;
+
+      for (const entry of activeTouchPointers.values()) {
+        if (entry.key && Object.prototype.hasOwnProperty.call(touchInput, entry.key)) {
+          touchInput[entry.key] = true;
+        }
+      }
+
+      for (let i = 0; i < touchKeyButtons.length; i++) {
+        const b = touchKeyButtons[i];
+        b.classList.toggle('active', !!touchInput[b.dataset.key]);
+      }
+      syncCombinedInput();
+    }
+
+    function clearTouchInputs() {
+      activeTouchPointers.clear();
+      recomputeTouchInput();
+    }
+
+    for (let i = 0; i < touchKeyButtons.length; i++) {
+      const btn = touchKeyButtons[i];
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        audio.init();
+        const key = btn.dataset.key;
+        const zone = (key === 'left' || key === 'right') ? 'steer' : ((key === 'up' || key === 'boost') ? 'gas' : 'aux');
+        activeTouchPointers.set(e.pointerId, { key, zone });
+        recomputeTouchInput();
+      });
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      const entry = activeTouchPointers.get(e.pointerId);
+      if (!entry) return;
+      if (entry.zone === 'steer' && steerPadEl) {
+        const rect = steerPadEl.getBoundingClientRect();
+        if (e.clientY >= rect.top - 50 && e.clientY <= rect.bottom + 50 &&
+            e.clientX >= rect.left - 50 && e.clientX <= rect.right + 50) {
+          entry.key = e.clientX < (rect.left + rect.width * 0.5) ? 'left' : 'right';
+          recomputeTouchInput();
+        }
+      } else if (entry.zone === 'gas' && gasPadEl) {
+        const boostBtn = document.getElementById('tc-boost');
+        if (boostBtn) {
+          const bRect = boostBtn.getBoundingClientRect();
+          entry.key = e.clientY <= bRect.bottom + 4 ? 'boost' : 'up';
+          recomputeTouchInput();
+        }
+      }
+    });
+
+    const releaseTouchPointer = (e) => {
+      if (activeTouchPointers.has(e.pointerId)) {
+        activeTouchPointers.delete(e.pointerId);
+        recomputeTouchInput();
+      }
+    };
+    window.addEventListener('pointerup', releaseTouchPointer);
+    window.addEventListener('pointercancel', releaseTouchPointer);
+
+    const bindActionTap = (id, fn) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.add('active');
+        setTimeout(() => el.classList.remove('active'), 140);
+        fn();
+      });
+    };
+    bindActionTap('tc-kick', triggerKickOrStopAction);
+    bindActionTap('tc-light', toggleHeadlightAction);
+    bindActionTap('tc-cam', cycleCameraMode);
+    bindActionTap('tc-horn', triggerHornAction);
+    bindActionTap('tc-recover', () => {
+      physics.recoverToRoad();
+      hud.showToast('Возврат на дорогу');
+    });
+
+    window.addEventListener('touchstart', () => {
+      if (!seenTouch) {
+        seenTouch = true;
+        updateTouchModeClass();
+      }
+    }, { passive: true, once: true });
+    updateTouchModeClass();
+
+    window.addEventListener('blur', () => {
+      Object.keys(keyInput).forEach((k) => { keyInput[k] = false; });
+      clearTouchInputs();
+    });
 
     window.addEventListener('keydown', (e) => {
       const code = e.code;
@@ -649,28 +874,22 @@
         return;
       }
 
-      if (code === 'KeyW' || code === 'ArrowUp') { input.up = true; audio.init(); }
-      if (code === 'KeyS' || code === 'ArrowDown') { input.down = true; audio.init(); }
-      if (code === 'KeyA' || code === 'ArrowLeft') input.left = true;
-      if (code === 'KeyD' || code === 'ArrowRight') input.right = true;
-      if (code === 'KeyQ') input.lookLeft = true;
-      if (code === 'KeyE') input.lookRight = true;
-      if (code === 'Space') input.space = true;
-      if (code === 'ShiftLeft' || code === 'ShiftRight') input.shift = true;
+      if (code === 'KeyW' || code === 'ArrowUp') { keyInput.up = true; audio.init(); }
+      if (code === 'KeyS' || code === 'ArrowDown') { keyInput.down = true; audio.init(); }
+      if (code === 'KeyA' || code === 'ArrowLeft') keyInput.left = true;
+      if (code === 'KeyD' || code === 'ArrowRight') keyInput.right = true;
+      if (code === 'KeyQ') keyInput.lookLeft = true;
+      if (code === 'KeyE') keyInput.lookRight = true;
+      if (code === 'Space') keyInput.space = true;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') keyInput.shift = true;
+      syncCombinedInput();
 
       if (!e.repeat) {
         if (code === 'Digit1') switchBike('izh');
         if (code === 'Digit2') switchBike('ural');
         if (code === 'Digit3') switchBike('jawa');
         if (code === 'Digit4') switchBike('voskhod');
-        if (code === 'KeyC') {
-          cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
-          orbitYawOffset = 0;
-          orbitPitchOffset = 0;
-          resetHeadLook();
-          if (cameraMode !== 2) releasePointerLock();
-          hud.showToast(CAMERA_MODES[cameraMode]);
-        }
+        if (code === 'KeyC') cycleCameraMode();
         if (code === 'KeyV' && cameraMode === 2 && !hud.isGarageVisible()) {
           if (document.pointerLockElement === canvas) {
             releasePointerLock();
@@ -682,14 +901,8 @@
             toggleFirstPersonPointerLock();
           }
         }
-        if (code === 'KeyL') {
-          headlightOn = !headlightOn;
-          hud.showToast(headlightOn ? 'Фара включена' : 'Фара выключена');
-        }
-        if (code === 'KeyH') {
-          audio.playHorn();
-          multiplayer.sendHorn();
-        }
+        if (code === 'KeyL') toggleHeadlightAction();
+        if (code === 'KeyH') triggerHornAction();
         if (code === 'KeyT') {
           const nextIdx = (TIME_ORDER.indexOf(timeMode) + 1) % TIME_ORDER.length;
           const nextMode = TIME_ORDER[nextIdx];
@@ -707,38 +920,28 @@
         if (code === 'KeyM') {
           switchMapMode(world.getMapMode() === 'test' ? 'soviet' : 'test');
         }
-        if (code === 'KeyK') {
-          audio.init();
-          if (physics.engineStarted) {
-            if (Math.abs(physics.speed) < 2.2) {
-              physics.toggleEngine();
-              hud.showToast('Двигатель заглушён ([K] или [W] — кикстартер)');
-            } else {
-              hud.showToast('Остановитесь, чтобы заглушить двигатель');
-            }
-          } else if (physics.triggerKickstart()) {
-            hud.showToast('Заводим кикстартером!');
-          }
-        }
+        if (code === 'KeyK') triggerKickOrStopAction();
       }
     });
 
     window.addEventListener('keyup', (e) => {
       const code = e.code;
-      if (code === 'KeyW' || code === 'ArrowUp') input.up = false;
-      if (code === 'KeyS' || code === 'ArrowDown') input.down = false;
-      if (code === 'KeyA' || code === 'ArrowLeft') input.left = false;
-      if (code === 'KeyD' || code === 'ArrowRight') input.right = false;
-      if (code === 'KeyQ') input.lookLeft = false;
-      if (code === 'KeyE') input.lookRight = false;
-      if (code === 'Space') input.space = false;
-      if (code === 'ShiftLeft' || code === 'ShiftRight') input.shift = false;
+      if (code === 'KeyW' || code === 'ArrowUp') keyInput.up = false;
+      if (code === 'KeyS' || code === 'ArrowDown') keyInput.down = false;
+      if (code === 'KeyA' || code === 'ArrowLeft') keyInput.left = false;
+      if (code === 'KeyD' || code === 'ArrowRight') keyInput.right = false;
+      if (code === 'KeyQ') keyInput.lookLeft = false;
+      if (code === 'KeyE') keyInput.lookRight = false;
+      if (code === 'Space') keyInput.space = false;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') keyInput.shift = false;
+      syncCombinedInput();
     });
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      updateTouchModeClass();
     });
 
     applyTimeOfDay('day');
@@ -842,7 +1045,11 @@
       particles.update(dt);
 
       bikeRig.headlightSpot.intensity = headlightOn ? (isNight ? 4.8 : 1.6) : 0;
-      bikeRig.headlightLensMat.emissiveIntensity = headlightOn ? 1.5 : 0.1;
+      if (bikeRig.setHeadlightState) {
+        bikeRig.setHeadlightState(headlightOn, isNight);
+      } else {
+        bikeRig.headlightLensMat.emissiveIntensity = headlightOn ? 1.5 : 0.1;
+      }
 
       const sp = TIME_PRESETS[timeMode].sunPos;
       sunLight.position.set(physics.pos.x + sp[0], physics.pos.y + sp[1], physics.pos.z + sp[2]);
@@ -906,6 +1113,7 @@
       if (bikeRig.setFirstPerson) bikeRig.setFirstPerson(isFirstPerson);
 
       const speedKmh = Math.abs(physics.speed) * 3.6;
+      const portraitFovBoost = camera.aspect < 1 ? Math.min(20, (1 - camera.aspect) * 32) : 0;
       const fwdX = -Math.sin(physics.yaw);
       const fwdZ = -Math.cos(physics.yaw);
       const rightX = Math.cos(physics.yaw);
@@ -921,7 +1129,7 @@
         const height = (isRiderTab ? 1.56 : 1.48) + orbitPitchOffset * 2.2;
         const lookY = isRiderTab ? 1.08 : 0.88;
 
-        camera.fov += (54 - camera.fov) * 0.1;
+        camera.fov += (54 + portraitFovBoost - camera.fov) * 0.1;
         camera.updateProjectionMatrix();
 
         const desiredX = physics.pos.x - vFwdX * dist;
@@ -942,7 +1150,7 @@
         camera.position.copy(camPos);
         camera.lookAt(camLook);
       } else if (cameraMode === 2) {
-        const targetFov = 88 + Math.min(8, speedKmh / 14);
+        const targetFov = 88 + Math.min(12, portraitFovBoost * 0.6) + Math.min(8, speedKmh / 14);
         camera.fov += (targetFov - camera.fov) * 0.1;
         camera.updateProjectionMatrix();
 
@@ -992,7 +1200,7 @@
         const viewFwdX = -Math.sin(viewYaw);
         const viewFwdZ = -Math.cos(viewYaw);
 
-        const targetFov = 60 + Math.min(16, speedKmh / 8.5);
+        const targetFov = 60 + portraitFovBoost + Math.min(16, speedKmh / 8.5);
         camera.fov += (targetFov - camera.fov) * 0.08;
         camera.updateProjectionMatrix();
 
