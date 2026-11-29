@@ -225,6 +225,9 @@
       this.onPeerConnected = null;
       this.onPeerDisconnected = null;
       this.onToast = null;
+      this.onChat = null;
+      this.onEnvSync = null;
+      this._lastEnvInfo = { timeMode: 'day', weatherMode: 'clear' };
 
       // 48-байтный компактный бинарный буфер состояния
       this._txBuf = new ArrayBuffer(48);
@@ -361,10 +364,12 @@
         cur: {
           x: 0, y: 0, z: 12,
           yaw: 0, pitch: 0, lean: 0, steer: 0,
-          speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, driftSlip: 0,
+          speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, sideComp: 0, driftSlip: 0,
           rpmNorm: 0.14, throttleTwist: 0, footDownBlend: 1, dirt: 0,
+          pushBlend: 0, fallBlend: 0,
           oilMl: 33, cpgHealth: 100,
           headlightOn: true, braking: false, engineRunning: false,
+          fallen: false, pushMode: false, fallDir: 1,
           gear: 0, surface: 'test_grid'
         }
       };
@@ -509,6 +514,7 @@
           t: 'join',
           room: targetRoom || (wantCreate ? '' : 'main'),
           create: wantCreate,
+          env: this._lastEnvInfo,
           player: Object.assign({ name: this.localName }, this._lastLocalInfo || {})
         };
         try { ws.send(JSON.stringify(joinMsg)); } catch (e) {}
@@ -569,6 +575,13 @@
             }
           }
         }
+        if (msg.env && this.onEnvSync) {
+          this._lastEnvInfo = {
+            timeMode: msg.env.timeMode || this._lastEnvInfo.timeMode,
+            weatherMode: msg.env.weatherMode || this._lastEnvInfo.weatherMode
+          };
+          this.onEnvSync(this._lastEnvInfo, null);
+        }
         const roomLabel = this.roomCode === 'main' ? 'Общий мир' : `Комната ${this.roomCode}`;
         this._notifyStatus('connected', `${roomLabel} • ${this.getPlayerCount()}/${this.maxPlayers}`);
         if (this._lastLocalInfo) this.sendHello(this._lastLocalInfo);
@@ -581,7 +594,7 @@
         const p = this._createPeerEntry(msg.pid, msg.player);
         const roomLabel = this.roomCode === 'main' ? 'Общий мир' : `Комната ${this.roomCode}`;
         this._notifyStatus('connected', `${roomLabel} • ${this.getPlayerCount()}/${this.maxPlayers}`);
-        if (this.onToast) this.onToast(`Подключился игрок: ${p.name}`);
+        if (this.onChat) this.onChat({ system: true, text: `${p.name} зашёл в игру` });
         return;
       }
 
@@ -603,7 +616,7 @@
         this._removePeerEntry(msg.pid);
         const roomLabel = this.roomCode === 'main' ? 'Общий мир' : `Комната ${this.roomCode}`;
         this._notifyStatus('connected', `${roomLabel} • ${this.getPlayerCount()}/${this.maxPlayers}`);
-        if (pName && this.onToast) this.onToast(`Вышел игрок: ${pName}`);
+        if (pName && this.onChat) this.onChat({ system: true, text: `${pName} вышел` });
         return;
       }
 
@@ -611,6 +624,27 @@
         this.pingMs = Math.max(1, Math.round(performance.now() - (msg.ts || performance.now())));
         const roomLabel = this.roomCode === 'main' ? 'Общий мир' : `Комната ${this.roomCode}`;
         this._notifyStatus('connected', `${roomLabel} • ${this.getPlayerCount()}/${this.maxPlayers} (${this.pingMs} мс)`);
+        return;
+      }
+
+      if (msg.t === 'chat') {
+        if (msg.pid === this.myPid) return;
+        const peer = this.peers.get(msg.pid);
+        const sender = String(msg.name || (peer ? peer.name : '') || 'Игрок').slice(0, 18);
+        const text = String(msg.text || '').trim().slice(0, 140);
+        if (text && this.onChat) this.onChat({ pid: msg.pid, name: sender, text });
+        return;
+      }
+
+      if (msg.t === 'env') {
+        if (msg.pid === this.myPid) return;
+        const peer = this.peers.get(msg.pid);
+        const sender = String(msg.name || (peer ? peer.name : '') || 'Игрок').slice(0, 18);
+        this._lastEnvInfo = {
+          timeMode: msg.timeMode || this._lastEnvInfo.timeMode,
+          weatherMode: msg.weatherMode || this._lastEnvInfo.weatherMode
+        };
+        if (this.onEnvSync) this.onEnvSync(this._lastEnvInfo, sender);
         return;
       }
 
@@ -693,6 +727,7 @@
             if (!this.peers.has(100)) this._createPeerEntry(100, { name: 'Друг' });
             this._notifyStatus('connected', 'P2P 1-на-1 • 2/2');
             if (this._lastLocalInfo) this.sendHello(this._lastLocalInfo);
+            if (this._lastEnvInfo) this.sendEnv(this._lastEnvInfo.timeMode, this._lastEnvInfo.weatherMode);
             if (this.onPeerConnected) this.onPeerConnected('P2P', 2);
           } else if (evOpen && this._lastLocalInfo) {
             this.sendHello(this._lastLocalInfo);
@@ -729,6 +764,19 @@
         this.pingMs = Math.max(1, Math.round(performance.now() - (msg.ts || performance.now())));
         const peer = this.peers.get(100);
         this._notifyStatus('connected', `P2P: ${peer ? peer.name : 'Друг'} (${this.pingMs} мс)`);
+      } else if (msg.t === 'chat') {
+        const peer = this.peers.get(100);
+        const sender = String(msg.name || (peer ? peer.name : '') || 'Друг').slice(0, 18);
+        const text = String(msg.text || '').trim().slice(0, 140);
+        if (text && this.onChat) this.onChat({ pid: 100, name: sender, text });
+      } else if (msg.t === 'env') {
+        const peer = this.peers.get(100);
+        const sender = String(msg.name || (peer ? peer.name : '') || 'Друг').slice(0, 18);
+        this._lastEnvInfo = {
+          timeMode: msg.timeMode || this._lastEnvInfo.timeMode,
+          weatherMode: msg.weatherMode || this._lastEnvInfo.weatherMode
+        };
+        if (this.onEnvSync) this.onEnvSync(this._lastEnvInfo, sender);
       } else {
         this._handlePeerEvent(msg, 100);
       }
@@ -868,6 +916,31 @@
       this._sendControlJson({ t: 'shift', dir: Number(dir) || 0 });
     }
 
+    setLocalEnv(timeMode, weatherMode) {
+      this._lastEnvInfo = {
+        timeMode: timeMode || 'day',
+        weatherMode: weatherMode || 'clear'
+      };
+    }
+
+    sendEnv(timeMode, weatherMode) {
+      this.setLocalEnv(timeMode, weatherMode);
+      if (!this.isConnected()) return false;
+      return this._sendControlJson({
+        t: 'env',
+        name: this.localName,
+        timeMode: this._lastEnvInfo.timeMode,
+        weatherMode: this._lastEnvInfo.weatherMode
+      });
+    }
+
+    sendChat(text) {
+      const safe = String(text || '').trim().slice(0, 140);
+      if (!safe) return false;
+      if (!this.isConnected()) return false;
+      return this._sendControlJson({ t: 'chat', name: this.localName, text: safe });
+    }
+
     _sendBinaryState(physics, headlightOn, braking, mapMode) {
       const st = physics.getBikeState();
       const shiftProgress = physics.shiftTimer > 0 ? (1 - physics.shiftTimer / physics.shiftDuration) : 0;
@@ -884,6 +957,7 @@
       const surfIdx = SURFACE_INDEX[physics.surface] !== undefined ? SURFACE_INDEX[physics.surface] : 0;
       const shiftBits = (surfIdx & 0x0f) | ((((clamp(physics.shiftDir || 0, -1, 1) + 1) & 0x03)) << 4);
 
+      const leanToSend = physics.totalRoll !== undefined ? physics.totalRoll : physics.leanAngle;
       const v = this._txView;
       v.setUint8(0, 1);
       v.setUint8(1, 0);
@@ -894,7 +968,7 @@
       v.setFloat32(12, physics.pos.z, true);
       v.setFloat32(16, physics.yaw, true);
       v.setInt16(20, Math.round(clamp(physics.pitchAngle, -3, 3) * 10000), true);
-      v.setInt16(22, Math.round(clamp(physics.leanAngle, -3, 3) * 10000), true);
+      v.setInt16(22, Math.round(clamp(leanToSend, -3, 3) * 10000), true);
       v.setInt16(24, Math.round(clamp(physics.steerAngle, -3, 3) * 10000), true);
       v.setInt16(26, Math.round(clamp(physics.speed, -150, 150) * 200), true);
       v.setInt16(28, Math.round(clamp(physics.frontComp, -1, 1) * 10000), true);
@@ -909,8 +983,13 @@
       v.setFloat32(40, physics.wheelSpin, true);
       v.setUint8(44, Math.round(clamp(st.oilMl || 33, 5, 100)));
       v.setUint8(45, Math.round(clamp(st.cpgHealth !== undefined ? st.cpgHealth : 100, 0, 100)));
-      v.setUint8(46, physics.throttleTwist > 0.04 ? 1 : 0);
-      v.setUint8(47, 0);
+      const extraBits =
+        (physics.throttleTwist > 0.04 ? 1 : 0) |
+        (physics.fallen ? 2 : 0) |
+        (physics.pushMode ? 4 : 0) |
+        (physics.fallDir < 0 ? 8 : 0);
+      v.setUint8(46, extraBits);
+      v.setUint8(47, Math.max(0, Math.min(255, Math.round(clamp(physics.sideComp || 0, -0.1, 0.1) * 1000) + 128)));
 
       if (this.transport === 'ws' && this.ws && this.ws.readyState === 1) {
         if (this.ws.bufferedAmount < 65536) {
@@ -970,7 +1049,11 @@
         dirt: v.getUint8(39) / 255,
         wheelSpin: v.getFloat32(40, true),
         oilMl: buf.byteLength >= 46 ? v.getUint8(44) : peer.oilMl,
-        cpgHealth: buf.byteLength >= 46 ? v.getUint8(45) : peer.cpgHealth
+        cpgHealth: buf.byteLength >= 46 ? v.getUint8(45) : peer.cpgHealth,
+        fallen: buf.byteLength >= 47 ? !!(v.getUint8(46) & 2) : false,
+        pushMode: buf.byteLength >= 47 ? !!(v.getUint8(46) & 4) : false,
+        fallDir: (buf.byteLength >= 47 && (v.getUint8(46) & 8)) ? -1 : 1,
+        sideComp: buf.byteLength >= 48 ? ((v.getUint8(47) - 128) / 1000) : 0
       };
 
       peer.uralHasSidecar = snap.uralHasSidecar;
@@ -1051,6 +1134,7 @@
         speed: lerp(a.speed, b.speed, u),
         frontComp: lerp(a.frontComp, b.frontComp, u),
         rearComp: lerp(a.rearComp, b.rearComp, u),
+        sideComp: lerp(a.sideComp || 0, b.sideComp || 0, u),
         driftSlip: lerp(a.driftSlip, b.driftSlip, u),
         rpmNorm: lerp(a.rpmNorm, b.rpmNorm, u),
         throttleTwist: lerp(a.throttleTwist, b.throttleTwist, u),
@@ -1062,6 +1146,9 @@
         headlightOn: b.headlightOn,
         braking: b.braking,
         engineRunning: b.engineRunning,
+        fallen: !!b.fallen,
+        pushMode: !!b.pushMode,
+        fallDir: b.fallDir || 1,
         gear: b.gear,
         surface: b.surface
       };
@@ -1077,6 +1164,10 @@
         const animBusy =
           physics.kickTimer > 0 ||
           physics.shiftTimer > 0 ||
+          physics.fallen ||
+          physics.pushMode ||
+          physics.fallBlend > 0.02 ||
+          physics.pushBlend > 0.02 ||
           (physics.footDownBlend > 0.02 && physics.footDownBlend < 0.98) ||
           physics.rpmNorm > 0.19;
         const isIdle = !animBusy && Math.abs(physics.speed) < 0.05 && Math.abs(physics.steerAngle) < 0.01 && physics.throttleTwist < 0.02;
@@ -1141,20 +1232,27 @@
         cur.speed = lerp(cur.speed, sample.speed, posSm);
         cur.frontComp = lerp(cur.frontComp, sample.frontComp, posSm);
         cur.rearComp = lerp(cur.rearComp, sample.rearComp, posSm);
+        cur.sideComp = lerp(cur.sideComp, sample.sideComp || 0, posSm);
         cur.driftSlip = lerp(cur.driftSlip, sample.driftSlip, posSm);
         cur.rpmNorm = lerp(cur.rpmNorm, sample.rpmNorm, Math.min(1, dt * 14));
         cur.throttleTwist = lerp(cur.throttleTwist, sample.throttleTwist, Math.min(1, dt * 16));
         cur.footDownBlend = lerp(cur.footDownBlend, sample.footDownBlend, Math.min(1, dt * 14));
+        cur.pushBlend = lerp(cur.pushBlend || 0, sample.pushMode ? 1 : 0, Math.min(1, dt * 9));
+        cur.fallBlend = lerp(cur.fallBlend || 0, sample.fallen ? 1 : 0, Math.min(1, dt * 9));
         cur.dirt = lerp(cur.dirt, sample.dirt, Math.min(1, dt * 8));
         cur.oilMl = sample.oilMl;
         cur.cpgHealth = sample.cpgHealth;
         cur.headlightOn = sample.headlightOn;
         cur.braking = sample.braking;
         cur.engineRunning = sample.engineRunning;
+        cur.fallen = !!sample.fallen;
+        cur.pushMode = !!sample.pushMode;
+        cur.fallDir = sample.fallDir || 1;
         cur.gear = sample.gear;
         cur.surface = sample.surface;
 
-        if (cur.speed < -0.25) peer.walkPhase += Math.abs(cur.speed) * 4.5 * dt;
+        if (cur.pushMode && Math.abs(cur.speed) > 0.12) peer.walkPhase += cur.speed * 4.4 * dt;
+        else if (cur.speed < -0.25) peer.walkPhase += Math.abs(cur.speed) * 4.5 * dt;
         else peer.walkPhase = 0;
 
         const distToMe = Math.hypot(cur.x - physics.pos.x, cur.z - physics.pos.z);
@@ -1187,7 +1285,7 @@
         rig.rearWheel.rotation.x = cur.wheelSpin;
         if (rig.sidecarWheel) rig.sidecarWheel.rotation.x = cur.wheelSpin;
 
-        if (rig.updateSuspension) rig.updateSuspension(cur.frontComp, cur.rearComp);
+        if (rig.updateSuspension) rig.updateSuspension(cur.frontComp, cur.rearComp, cur.sideComp);
         if (rig.setSidecarEnabled) rig.setSidecarEnabled(rig.spec.hasSidecar ? peer.uralHasSidecar : false);
         if (rig.setDirtLevel) rig.setDirtLevel(cur.dirt);
         if (rig.updateThrottle) rig.updateThrottle(cur.throttleTwist);
@@ -1199,6 +1297,9 @@
         if (rig.updateRiderPose) {
           rig.updateRiderPose(cur.steer, cur.lean, cur.speed, dt, false, {
             standBlend: cur.footDownBlend,
+            pushBlend: cur.pushBlend,
+            fallBlend: cur.fallBlend,
+            fallDir: cur.fallDir,
             footGroundDeltaY: 0,
             walkPhase: peer.walkPhase,
             shiftProgress,
@@ -1247,16 +1348,18 @@
             let smokeGrow = 1.6;
             let smokeOpacity = 0.32;
             let smokeColor = is2T ? 0xc8d2dc : 0xdad8d2;
+            let slowFade = false;
 
             if (is2T) {
               if (cur.oilMl >= 42) {
                 const over = Math.min(1, (cur.oilMl - 42) / 58);
-                exRate = (throttleOn ? 0.042 : 0.07) * (1 - over * 0.52);
-                smokeScale = 0.15 + over * 0.24;
-                smokeLife = 0.52 + over * 0.75;
-                smokeGrow = 1.9 + over * 1.4;
-                smokeOpacity = 0.42 + over * 0.34;
-                smokeColor = 0xdce6f2;
+                exRate = (throttleOn ? 0.028 : 0.052) * (1 - over * 0.38);
+                smokeScale = 0.22 + over * 0.30;
+                smokeLife = 2.4 + over * 3.8;
+                smokeGrow = 3.2 + over * 4.4;
+                smokeOpacity = 0.48 + over * 0.32;
+                smokeColor = 0xe2eaf2;
+                slowFade = true;
               } else if (cur.oilMl < 22) {
                 const under = Math.max(0.15, cur.oilMl / 22);
                 exRate = (throttleOn ? 0.09 : 0.16) / under;
@@ -1272,23 +1375,27 @@
               rig.root.updateMatrixWorld(true);
               const backX = Math.sin(cur.yaw);
               const backZ = Math.cos(cur.yaw);
+              const puffs = (is2T && cur.oilMl >= 62) ? 2 : 1;
               for (let i = 0; i < rig.exhaustTips.length; i++) {
                 const tip = rig.exhaustTips[i];
                 if (tip.isObject3D) tip.getWorldPosition(this._tmpTipVec);
                 else this._tmpTipVec.copy(tip).applyMatrix4(rig.chassis.matrixWorld);
-                this.particles.spawn(
-                  this._tmpTipVec.x + backX * 0.05,
-                  this._tmpTipVec.y,
-                  this._tmpTipVec.z + backZ * 0.05,
-                  backX * 2.1 + (Math.random() - 0.5) * 0.35,
-                  0.38 + Math.random() * 0.30,
-                  backZ * 2.1 + (Math.random() - 0.5) * 0.35,
-                  smokeColor,
-                  smokeScale,
-                  smokeLife,
-                  smokeGrow,
-                  smokeOpacity
-                );
+                for (let k = 0; k < puffs; k++) {
+                  this.particles.spawn(
+                    this._tmpTipVec.x + backX * (0.05 + k * 0.08) + (Math.random() - 0.5) * 0.08,
+                    this._tmpTipVec.y + (Math.random() - 0.5) * 0.06,
+                    this._tmpTipVec.z + backZ * (0.05 + k * 0.08) + (Math.random() - 0.5) * 0.08,
+                    backX * (1.7 + k * 0.6) + (Math.random() - 0.5) * 0.55,
+                    0.28 + Math.random() * 0.28,
+                    backZ * (1.7 + k * 0.6) + (Math.random() - 0.5) * 0.55,
+                    smokeColor,
+                    smokeScale * (k > 0 ? 1.15 : 1),
+                    smokeLife,
+                    smokeGrow,
+                    smokeOpacity,
+                    slowFade
+                  );
+                }
               }
             }
 

@@ -1451,6 +1451,45 @@
       return { x: pt.x, y: info.y, z: pt.z };
     });
 
+    // Светящиеся наземные маркеры зон обслуживания (АЗС №76 и ГСК «Сигнал»)
+    function createServiceMarker(id, label, x, z, radius, colorHex) {
+      const g = getGroundInfo(x, z, ramps);
+      const baseY = g.y + 0.04;
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide
+      });
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(2.1, 2.75, 28), ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.set(x, baseY, z);
+
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.20,
+        side: THREE.DoubleSide
+      });
+      const padMesh = new THREE.Mesh(new THREE.CircleGeometry(2.05, 28), innerMat);
+      padMesh.rotation.x = -Math.PI / 2;
+      padMesh.position.set(x, baseY - 0.005, z);
+
+      const beaconMesh = new THREE.Mesh(
+        new THREE.TorusGeometry(0.65, 0.08, 8, 20),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.88 })
+      );
+      beaconMesh.position.set(x, baseY + 1.0, z);
+
+      worldGroup.add(ringMesh, padMesh, beaconMesh);
+      return { id, label, x, z, radius, baseY, ringMesh, beaconMesh };
+    }
+
+    const serviceZones = [
+      createServiceMarker('azs', 'АЗС-76', -42, -131.5, 6.2, 0xf2a830),
+      createServiceMarker('garage', 'ГСК «Сигнал»', -14.5, 6, 7.2, 0x3ce69c)
+    ];
+
     const worldApi = {
       WORLD_SIZE,
       WORLD_HALF,
@@ -1460,6 +1499,7 @@
       indRoad,
       nightLights,
       emissiveMats,
+      serviceZones,
       testFeatures,
       testRamps,
       sovietRamps,

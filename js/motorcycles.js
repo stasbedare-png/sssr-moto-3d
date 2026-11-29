@@ -1033,8 +1033,10 @@
     }
 
     // 5. Ножные органы управления: изогнутый кикстартер (справа, с поворотной осью), педаль тормоза, лапка КПП
+    const uralFootShiftZ = spec.id === 'ural' ? 0.11 : 0;
+    const uralFootShiftX = spec.id === 'ural' ? 0.04 : 0;
     const kickLeverPivot = new THREE.Group();
-    kickLeverPivot.position.set(0.14, 0.40, 0.11);
+    kickLeverPivot.position.set(0.14 + uralFootShiftX * 0.5, 0.40, 0.11 + uralFootShiftZ * 0.5);
     const kickCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(0.035, 0.01, 0.04),
@@ -1049,29 +1051,29 @@
     eng.add(kickLeverPivot);
     eng.userData.kickLeverPivot = kickLeverPivot;
 
-    // Лапка КПП (слева, изогнута вперёд к подножке, с поворотной осью для анимации переключения)
+    // Лапка КПП (слева, изогнута к подножке; у Урала вынесена назад за оппозитные цилиндры)
     const shiftLeverPivot = new THREE.Group();
-    shiftLeverPivot.position.set(-0.14, 0.37, 0.09);
+    shiftLeverPivot.position.set(-0.14 - uralFootShiftX * 0.5, 0.36, 0.09 + uralFootShiftZ);
     const shiftCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(-0.035, -0.03, -0.05),
-      new THREE.Vector3(-0.04, -0.04, -0.13),
-      new THREE.Vector3(-0.08, -0.04, -0.13)
+      new THREE.Vector3(-0.035 - uralFootShiftX * 0.4, -0.025, -0.04),
+      new THREE.Vector3(-0.04 - uralFootShiftX * 0.6, -0.035, -0.10),
+      new THREE.Vector3(-0.085 - uralFootShiftX * 0.7, -0.035, -0.10)
     ]);
     const shiftLever = new THREE.Mesh(new THREE.TubeGeometry(shiftCurve, 10, 0.0075, 6, false), chromeMat);
     const shiftRubber = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.042, 8), rubberMat);
     shiftRubber.rotation.z = Math.PI / 2;
-    shiftRubber.position.set(-0.068, -0.04, -0.13);
+    shiftRubber.position.set(-0.068 - uralFootShiftX * 0.65, -0.035, -0.10);
     shiftLeverPivot.add(shiftLever, shiftRubber);
     eng.add(shiftLeverPivot);
     eng.userData.shiftLeverPivot = shiftLeverPivot;
 
     // Педаль заднего тормоза (справа) и тормозная тяга к заднему барабану
     const brakePedalCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.14, 0.35, 0.12),
-      new THREE.Vector3(0.175, 0.31, 0.03),
-      new THREE.Vector3(0.18, 0.32, -0.06),
-      new THREE.Vector3(0.22, 0.32, -0.06)
+      new THREE.Vector3(0.14 + uralFootShiftX * 0.5, 0.34, 0.12 + uralFootShiftZ),
+      new THREE.Vector3(0.175 + uralFootShiftX * 0.6, 0.31, 0.04 + uralFootShiftZ),
+      new THREE.Vector3(0.18 + uralFootShiftX * 0.7, 0.32, -0.02 + uralFootShiftZ),
+      new THREE.Vector3(0.22 + uralFootShiftX * 0.8, 0.32, -0.02 + uralFootShiftZ)
     ]);
     const brakePedal = new THREE.Mesh(new THREE.TubeGeometry(brakePedalCurve, 10, 0.008, 6, false), chromeMat);
     const brakeRod = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.62, 5), chromeMat);
@@ -1082,12 +1084,41 @@
     return eng;
   }
 
-  function createExhaustAssembly(curvePts, mufflerPos, mufflerPitch, mufflerScale, chromeMat, darkMat) {
+  function createExhaustAssembly(curvePts, mufflerPos, mufflerPitch, mufflerScale, chromeMat, darkMat, flangeMat) {
     const g = new THREE.Group();
-    const curve = new THREE.CatmullRomCurve3(curvePts);
-    const header = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.024, 8, false), chromeMat);
+    const sc = mufflerScale || 1.0;
+    const dirY = -Math.sin(mufflerPitch);
+    const dirZ = Math.cos(mufflerPitch);
+    const neckPos = new THREE.Vector3(
+      mufflerPos.x,
+      mufflerPos.y - dirY * 0.455 * sc,
+      mufflerPos.z - dirZ * 0.455 * sc
+    );
+    const preNeckPos = new THREE.Vector3(
+      mufflerPos.x,
+      neckPos.y - dirY * 0.14 * sc,
+      neckPos.z - dirZ * 0.14 * sc
+    );
+    const insidePos = new THREE.Vector3(
+      mufflerPos.x,
+      neckPos.y + dirY * 0.045 * sc,
+      neckPos.z + dirZ * 0.045 * sc
+    );
+
+    const fullPts = curvePts.concat([preNeckPos, neckPos, insidePos]);
+    const curve = new THREE.CatmullRomCurve3(fullPts);
+    const header = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.023, 10, false), chromeMat);
     header.castShadow = true;
     g.add(header);
+
+    // Ребристая гайка / фланец крепления колена прямо к выпускному окну цилиндра
+    const portPos = fullPts[0];
+    const portDir = curve.getTangent(0).normalize();
+    const nutMat = flangeMat || chromeMat;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.036, 0.036, 12), nutMat);
+    collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), portDir);
+    collar.position.copy(portPos).addScaledVector(portDir, 0.015);
+    g.add(collar);
 
     const lathePts = [
       new THREE.Vector2(0.024, -0.46),
@@ -1101,15 +1132,25 @@
     const muffler = new THREE.Mesh(mufGeo, chromeMat);
     muffler.position.copy(mufflerPos);
     muffler.rotation.x = mufflerPitch;
-    muffler.scale.setScalar(mufflerScale || 1.0);
+    muffler.scale.setScalar(sc);
     muffler.castShadow = true;
     g.add(muffler);
 
-    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.021 * (mufflerScale || 1), 10), darkMat);
+    // Хомут обжима в месте стыка патрубка и глушителя + крепёжная скоба к раме
+    const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.029 * sc, 0.029 * sc, 0.034 * sc, 12), nutMat);
+    clamp.rotation.x = Math.PI / 2 + mufflerPitch;
+    clamp.position.copy(neckPos);
+    g.add(clamp);
+
+    const hanger = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.14, 0.026), nutMat);
+    hanger.position.set(mufflerPos.x * 0.92, mufflerPos.y + 0.055, mufflerPos.z - 0.04);
+    g.add(hanger);
+
+    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.021 * sc, 10), darkMat);
     bore.position.set(
       mufflerPos.x,
-      mufflerPos.y - Math.sin(mufflerPitch) * 0.462 * (mufflerScale || 1),
-      mufflerPos.z + Math.cos(mufflerPitch) * 0.462 * (mufflerScale || 1)
+      mufflerPos.y + dirY * 0.462 * sc,
+      mufflerPos.z + dirZ * 0.462 * sc
     );
     bore.rotation.x = mufflerPitch;
     g.add(bore);
@@ -2038,10 +2079,10 @@
     for (const sx of [-1, 1]) {
       const hipRest = new THREE.Vector3(sx * 0.115, 0.898, hipZ);
       const kneeRest = isUral
-        ? new THREE.Vector3(sx * 0.195, 0.702, -0.048)
+        ? new THREE.Vector3(sx * 0.235, 0.712, 0.032)
         : new THREE.Vector3(sx * 0.175, 0.698, -0.064);
       const ankleRest = isUral
-        ? new THREE.Vector3(sx * 0.215, 0.365, 0.075)
+        ? new THREE.Vector3(sx * 0.258, 0.348, 0.182)
         : new THREE.Vector3(sx * 0.210, 0.362, 0.062);
 
       // Бедро
@@ -2207,6 +2248,9 @@
       const p = pose || {};
       const standRaw = p.standBlend !== undefined ? p.standBlend : 0;
       const b = smooth01(standRaw);
+      const pushB = smooth01(p.pushBlend || 0);
+      const fallB = smooth01(p.fallBlend || 0);
+      const fallDir = p.fallDir || 1;
       const outArc = Math.sin(standRaw * Math.PI);        // отведение ноги в сторону, чтобы не задеть подножку/двигатель
       const walkPhase = p.walkPhase || 0;
       const shiftProg = p.shiftProgress || 0;
@@ -2220,7 +2264,7 @@
       let kickRise = 0;
       let kickFootBlend = 0;
       let kickAngle = 0;
-      if (kickProg > 0 && kickProg < 1) {
+      if (kickProg > 0 && kickProg < 1 && pushB < 0.1 && fallB < 0.1) {
         kickRise = kickProg < 0.24
           ? smooth01(kickProg / 0.24)
           : (kickProg <= 0.68 ? 1.0 : 1 - smooth01((kickProg - 0.68) / 0.32));
@@ -2230,33 +2274,76 @@
         kickAngle = evalKickAngle(kickProg);
       }
 
-      const hipsShiftX = -0.066 * b + kickRise * 0.036;
-      const hipsShiftY = -0.008 * b + kickRise * 0.105;
-      const hipsShiftZ = -kickRise * 0.025;
+      let hipsShiftX = -0.066 * b * (1 - pushB) + kickRise * 0.036;
+      let hipsShiftY = -0.008 * b * (1 - pushB) + kickRise * 0.105;
+      let hipsShiftZ = -kickRise * 0.025;
+      if (pushB > 0.002) {
+        hipsShiftX += (isUral ? -0.39 : -0.33) * pushB;
+        hipsShiftY += (-0.065) * pushB;
+        hipsShiftZ += (-0.21 + Math.sin(walkPhase * 2) * 0.015) * pushB;
+      }
+      if (fallB > 0.002) {
+        hipsShiftX += fallDir * 0.36 * fallB;
+        hipsShiftY += (-0.48) * fallB;
+        hipsShiftZ += (0.12 * fallDir) * fallB;
+      }
       hipsGroup.position.set(hipsShiftX, 0.916 + hipsShiftY, hipZ + hipsShiftZ);
+      hipsGroup.rotation.set(
+        0.16 * fallB,
+        (-0.34 * pushB + fallDir * 0.28 * fallB),
+        fallDir * -0.58 * fallB,
+        'YXZ'
+      );
 
       for (let i = 0; i < legSystems.length; i++) {
         const leg = legSystems[i];
         tmpHip.set(
-          leg.hipRest.x + hipsShiftX * 0.88,
-          leg.hipRest.y + hipsShiftY * 0.92,
-          leg.hipRest.z + hipsShiftZ * 0.90
+          leg.hipRest.x + hipsShiftX * 0.92,
+          leg.hipRest.y + hipsShiftY * 0.94,
+          leg.hipRest.z + hipsShiftZ * 0.94
         );
         tmpAnkle.copy(leg.ankleRest);
         let bootPitch = 0;
         let bootYaw = leg.sx * -0.14;
         let bootRoll = 0;
 
-        if (leg.sx === -1) {
+        if (fallB > 0.05) {
+          const sprawlX = leg.sx * 0.18 + fallDir * 0.68;
+          const sprawlY = Math.max(-0.26, 0.12 + groundDeltaY);
+          const sprawlZ = leg.sx === -1 ? 0.56 : 0.72;
+          tmpAnkle.x = leg.ankleRest.x + (sprawlX - leg.ankleRest.x) * fallB;
+          tmpAnkle.y = leg.ankleRest.y + (sprawlY - leg.ankleRest.y) * fallB;
+          tmpAnkle.z = leg.ankleRest.z + (sprawlZ - leg.ankleRest.z) * fallB;
+          bootPitch = 0.42 * fallB;
+          bootYaw = leg.sx * -0.35 * fallB;
+          bootRoll = fallDir * -0.55 * fallB;
+          tmpLegPole.copy(leg.basePole).lerp(tmpPole.set(fallDir * 0.6, 0.5, -0.5), fallB).normalize();
+          solveLeg(leg, tmpHip, tmpAnkle, tmpLegPole);
+        } else if (pushB > 0.002) {
+          // Пешее толкание мотоцикла «за рога» с левого борта
+          const stride = walkPhase ? Math.sin(walkPhase + (leg.sx === 1 ? Math.PI : 0)) : 0;
+          const lift = walkPhase ? Math.max(0, Math.cos(walkPhase + (leg.sx === 1 ? Math.PI : 0))) : 0;
+          const pushAnkleX = (isUral ? -0.44 : -0.38) + leg.sx * 0.095;
+          const pushAnkleY = Math.max(-0.22, Math.min(0.42, 0.036 + groundDeltaY)) + lift * 0.085;
+          const pushAnkleZ = 0.16 + stride * 0.21;
+          tmpAnkle.x = leg.ankleRest.x + (pushAnkleX - leg.ankleRest.x) * pushB;
+          tmpAnkle.y = leg.ankleRest.y + (pushAnkleY - leg.ankleRest.y) * pushB;
+          tmpAnkle.z = leg.ankleRest.z + (pushAnkleZ - leg.ankleRest.z) * pushB;
+          bootYaw = (leg.sx * -0.14) * (1 - pushB) + (-0.18) * pushB;
+          bootPitch = (lift * 0.25 - pitchAngle * 0.7) * pushB;
+          bootRoll = (-leanAngle * 0.85) * pushB;
+          tmpLegPole.copy(leg.basePole).lerp(tmpPole.set(-0.28, 0.20, -0.94), pushB).normalize();
+          solveLeg(leg, tmpHip, tmpAnkle, tmpLegPole);
+        } else if (leg.sx === -1) {
           // 1. Постановка левой ноги на землю при остановке + перебирание ногами при заднем ходе
           if (b > 0.002) {
-            const standAnkleX = isUral ? -0.315 : -0.295;
+            const standAnkleX = isUral ? -0.415 : -0.295;
             const standAnkleY = Math.max(-0.22, Math.min(0.42, 0.036 + groundDeltaY));
             const walkZ = walkPhase ? Math.sin(walkPhase) * 0.14 : 0;
             const walkY = walkPhase ? Math.max(0, Math.cos(walkPhase)) * 0.085 : 0;
-            const standAnkleZ = 0.105 + walkZ;
+            const standAnkleZ = (isUral ? 0.185 : 0.105) + walkZ;
 
-            tmpAnkle.x = leg.ankleRest.x + (standAnkleX - leg.ankleRest.x) * b - outArc * 0.095;
+            tmpAnkle.x = leg.ankleRest.x + (standAnkleX - leg.ankleRest.x) * b - outArc * 0.105;
             tmpAnkle.y = leg.ankleRest.y + (standAnkleY + walkY - leg.ankleRest.y) * b + outArc * 0.045;
             tmpAnkle.z = leg.ankleRest.z + (standAnkleZ - leg.ankleRest.z) * b + outArc * 0.025;
 
@@ -2287,7 +2374,7 @@
           }
 
           if (b > 0.002) {
-            tmpLegPole.copy(leg.basePole).lerp(tmpPole.set(-0.28, 0.25, -0.92), b).normalize();
+            tmpLegPole.copy(leg.basePole).lerp(tmpPole.set(isUral ? -0.36 : -0.28, 0.25, -0.92), b).normalize();
           } else {
             tmpLegPole.copy(leg.basePole);
           }
@@ -2295,9 +2382,9 @@
         } else {
           // Правая нога: обычно на подножке, но при заводке резко бьёт по кикстартеру!
           if (kickFootBlend > 0.002) {
-            const pedalX = 0.232;
+            const pedalX = isUral ? 0.258 : 0.232;
             const pedalY = 0.40 + 0.11 * Math.cos(kickAngle) - 0.08 * Math.sin(kickAngle) + 0.038;
-            const pedalZ = 0.11 + 0.11 * Math.sin(kickAngle) + 0.08 * Math.cos(kickAngle) + 0.018;
+            const pedalZ = (isUral ? 0.165 : 0.11) + 0.11 * Math.sin(kickAngle) + 0.08 * Math.cos(kickAngle) + 0.018;
             const rArc = Math.sin(kickFootBlend * Math.PI);
             tmpAnkle.x = leg.ankleRest.x + (pedalX - leg.ankleRest.x) * kickFootBlend + rArc * 0.045;
             tmpAnkle.y = leg.ankleRest.y + (pedalY - leg.ankleRest.y) * kickFootBlend + rArc * 0.030;
@@ -2318,7 +2405,7 @@
       return kickRise;
     }
 
-    function solveArms(steerAngle) {
+    function solveArms(steerAngle, fallBlend, fallDir) {
       hipsGroup.updateMatrix();
       torsoPivot.updateMatrix();
       tmpShoulderMat.multiplyMatrices(hipsGroup.matrix, torsoPivot.matrix);
@@ -2333,6 +2420,8 @@
 
       const cosS = Math.cos(steerAngle);
       const sinS = Math.sin(steerAngle);
+      const fB = smooth01(fallBlend || 0);
+      const fDir = fallDir || 1;
 
       for (let i = 0; i < armSystems.length; i++) {
         const arm = armSystems[i];
@@ -2366,6 +2455,15 @@
             tmpForkPivot.z - lx * sinS + lz * cosS
           );
           arm.handGroup.rotation.set(0.18, steerAngle + arm.sx * -0.26, 0);
+        }
+
+        if (fB > 0.01) {
+          tmpElbow.set(
+            tmpShoulder.x + fDir * 0.42 + arm.sx * 0.18,
+            Math.max(0.08, tmpShoulder.y - 0.16),
+            tmpShoulder.z - 0.18
+          );
+          tmpGrip.lerp(tmpElbow, fB);
         }
 
         tmpDir.copy(tmpGrip).sub(tmpShoulder);
@@ -2405,6 +2503,9 @@
       idleClock += dt || 0.016;
       const ex = poseExtras || {};
       const standB = ex.standBlend !== undefined ? ex.standBlend : (inMenu ? 1 : 0);
+      const pushB = ex.pushBlend || 0;
+      const fallB = ex.fallBlend || 0;
+      const fallDir = ex.fallDir || 1;
       const smoothStand = standB * standB * (3 - 2 * standB);
 
       if (inMenu) {
@@ -2422,11 +2523,11 @@
         }
       } else {
         const speedTuck = Math.min(0.14, Math.max(0, speedMs) * 0.0045);
-        torsoPivot.rotation.x = baseTorsoPitch - speedTuck + 0.06 * smoothStand;
-        torsoPivot.rotation.y = steerAngle * 0.28;
-        torsoPivot.rotation.z = leanAngle * 0.24 + 0.02 * smoothStand;
-        headGroup.rotation.x = 0.32 + speedTuck * 0.85;
-        headGroup.rotation.y = steerAngle * 0.52;
+        torsoPivot.rotation.x = baseTorsoPitch - speedTuck + 0.06 * smoothStand - 0.18 * pushB + 0.35 * fallB;
+        torsoPivot.rotation.y = steerAngle * 0.28 - 0.44 * pushB + fallDir * 0.35 * fallB;
+        torsoPivot.rotation.z = leanAngle * 0.24 + 0.02 * smoothStand + 0.10 * pushB + fallDir * -0.45 * fallB;
+        headGroup.rotation.x = 0.32 + speedTuck * 0.85 + 0.16 * pushB;
+        headGroup.rotation.y = steerAngle * 0.52 + 0.46 * pushB;
         headGroup.rotation.z = -leanAngle * 0.16;
         if (scarfGroup.visible) {
           // В движении поток воздуха поднимает шарф от воротника горизонтально назад и пускает волну!
@@ -2450,6 +2551,9 @@
       }
       const kickRise = solveLegs({
         standBlend: standB,
+        pushBlend: pushB,
+        fallBlend: fallB,
+        fallDir,
         footGroundDeltaY: ex.footGroundDeltaY,
         walkPhase: ex.walkPhase,
         shiftProgress: ex.shiftProgress,
@@ -2461,7 +2565,7 @@
       if (kickRise > 0) {
         torsoPivot.rotation.x -= kickRise * 0.12;
       }
-      solveArms(steerAngle);
+      solveArms(steerAngle, fallB, fallDir);
     }
 
     updatePose(0, 0, 0, 0, true);
@@ -2823,10 +2927,11 @@
     chainDrumCover.position.set(-0.082, wheelRadius - swingPivotPos.y, rearZ - swingPivotPos.z);
     rearSwingarmPivot.add(chainGuard, chainDrumCover);
 
+    const isUralBike = spec.id === 'ural';
     for (const sx of [-1, 1]) {
       const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 8), rubberMat);
       peg.rotation.z = Math.PI / 2;
-      peg.position.set(sx * 0.21, 0.31, 0.04);
+      peg.position.set(sx * (isUralBike ? 0.255 : 0.21), isUralBike ? 0.305 : 0.31, isUralBike ? 0.165 : 0.04);
       chassis.add(peg);
 
       const passPeg = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.11, 8), rubberMat);
@@ -2863,45 +2968,77 @@
       }
     }
 
-    // 4. Выхлопные трубы (у Восхода прямая горизонтальная сигара, у Явы задранные мегафоны!)
+    // 4. Выхлопные трубы с точным стыком к выпускным окнам цилиндров и глушителям
     const exhaustTips = [];
     if (spec.id === 'voskhod') {
       const ex = createExhaustAssembly(
         [
-          new THREE.Vector3(0.04, 0.60, -0.19),
-          new THREE.Vector3(0.14, 0.44, -0.24),
-          new THREE.Vector3(0.165, 0.30, -0.05),
-          new THREE.Vector3(0.165, 0.29, 0.16)
+          new THREE.Vector3(0.042, 0.54, -0.135),
+          new THREE.Vector3(0.11, 0.455, -0.225),
+          new THREE.Vector3(0.155, 0.325, -0.20)
         ],
-        new THREE.Vector3(0.165, 0.29, 0.52),
+        new THREE.Vector3(0.162, 0.29, 0.49),
         0.0,
         1.0,
         chromeMat,
-        rubberMat
+        rubberMat,
+        alloyMat
       );
       chassis.add(ex);
       exhaustTips.push(ex.userData.tipNode);
-    } else {
-      const mufPitch = spec.id === 'jawa' ? -0.18 : -0.02;
-      const startY = spec.id === 'ural' ? 0.40 : 0.60;
-      const startX = spec.id === 'ural' ? 0.22 : (spec.id === 'jawa' ? 0.08 : 0.05);
+    } else if (spec.id === 'ural') {
       for (const sx of [-1, 1]) {
         const ex = createExhaustAssembly(
           [
-            new THREE.Vector3(sx * startX, startY, -0.18),
-            new THREE.Vector3(sx * 0.18, 0.40, -0.26),
-            new THREE.Vector3(sx * 0.175, 0.28, -0.04),
-            new THREE.Vector3(sx * 0.175, 0.29, 0.16)
+            new THREE.Vector3(sx * 0.265, 0.415, -0.115),
+            new THREE.Vector3(sx * 0.265, 0.345, -0.205),
+            new THREE.Vector3(sx * 0.21, 0.285, -0.15)
           ],
-          new THREE.Vector3(sx * 0.175, spec.id === 'jawa' ? 0.39 : 0.30, 0.50),
-          mufPitch,
+          new THREE.Vector3(sx * 0.19, 0.285, 0.47),
+          -0.02,
           1.0,
           chromeMat,
-          rubberMat
+          rubberMat,
+          alloyMat
         );
         chassis.add(ex);
         exhaustTips.push(ex.userData.tipNode);
       }
+    } else if (spec.id === 'jawa') {
+      for (const sx of [-1, 1]) {
+        const ex = createExhaustAssembly(
+          [
+            new THREE.Vector3(sx * 0.078, 0.545, -0.135),
+            new THREE.Vector3(sx * 0.118, 0.46, -0.245),
+            new THREE.Vector3(sx * 0.158, 0.33, -0.22)
+          ],
+          new THREE.Vector3(sx * 0.168, 0.39, 0.50),
+          -0.18,
+          1.0,
+          chromeMat,
+          rubberMat,
+          alloyMat
+        );
+        chassis.add(ex);
+        exhaustTips.push(ex.userData.tipNode);
+      }
+    } else {
+      // Иж Планета-5 — 1 правая труба прямо от выпускного патрубка цилиндра
+      const ex = createExhaustAssembly(
+        [
+          new THREE.Vector3(0.048, 0.555, -0.148),
+          new THREE.Vector3(0.115, 0.465, -0.245),
+          new THREE.Vector3(0.158, 0.335, -0.22)
+        ],
+        new THREE.Vector3(0.165, 0.295, 0.49),
+        -0.03,
+        1.0,
+        chromeMat,
+        rubberMat,
+        alloyMat
+      );
+      chassis.add(ex);
+      exhaustTips.push(ex.userData.tipNode);
     }
 
     // 5. Бензобак
@@ -3566,11 +3703,16 @@
 
     // Брызги на картере, глушителях и боковых бардачках
     addMudPatch(chassis, new THREE.BoxGeometry(0.24, 0.18, 0.34), new THREE.Vector3(0, 0.39, 0.0));
+    const mudExSides = (spec.id === 'voskhod' || spec.id === 'izh') ? [1] : [-1, 1];
+    const mudExX = spec.id === 'ural' ? 0.19 : (spec.id === 'jawa' ? 0.168 : (spec.id === 'izh' ? 0.165 : 0.162));
+    const mudExY = spec.id === 'jawa' ? 0.39 : (spec.id === 'ural' ? 0.285 : (spec.id === 'izh' ? 0.295 : 0.29));
+    const mudExZ = spec.id === 'ural' ? 0.47 : (spec.id === 'jawa' ? 0.50 : 0.49);
+    const mudExPitch = spec.id === 'jawa' ? -0.18 : (spec.id === 'izh' ? -0.03 : (spec.id === 'ural' ? -0.02 : 0.0));
     for (const sx of [-1, 1]) {
       addMudPatch(chassis, new THREE.BoxGeometry(0.052, 0.195, 0.276), new THREE.Vector3(sx * 0.136, 0.60, 0.26));
-      if (spec.id !== 'voskhod' || sx === 1) {
-        addMudPatch(chassis, new THREE.CylinderGeometry(0.051, 0.051, 0.85, 10), new THREE.Vector3(sx * 0.175, spec.id === 'jawa' ? 0.36 : 0.295, 0.35), new THREE.Euler(Math.PI / 2 + (spec.id === 'jawa' ? -0.18 : 0), 0, 0));
-      }
+    }
+    for (const sx of mudExSides) {
+      addMudPatch(chassis, new THREE.CylinderGeometry(0.051, 0.051, 0.85, 10), new THREE.Vector3(sx * mudExX, mudExY, mudExZ - 0.12), new THREE.Euler(Math.PI / 2 + mudExPitch, 0, 0));
     }
 
     // 9. Водитель
@@ -3661,7 +3803,7 @@
         const t = Math.max(0, Math.min(1, throttleNorm || 0));
         throttleTwistPivot.rotation.x = t * 0.86;
       },
-      updateSuspension: function (frontComp, rearComp) {
+      updateSuspension: function (frontComp, rearComp, sideComp) {
         const vFront = Math.max(-0.055, Math.min(0.135, frontComp || 0));
         const slideDist = vFront / Math.max(0.5, forkSlideDir.y);
         frontSliderGroup.position.copy(forkSlideDir).multiplyScalar(slideDist);
@@ -3686,6 +3828,10 @@
             swingPivotPos.z + b.y * sinA + b.z * cosA
           );
           item.shock.userData.updateBot(tmpShockBot);
+        }
+        if (sidecarWheel) {
+          const vSide = Math.max(-0.045, Math.min(0.055, sideComp || 0));
+          sidecarWheel.position.y = wheelRadius + vSide;
         }
       },
       updateShiftControls: function (shiftProgress, shiftDir, clutchPull) {

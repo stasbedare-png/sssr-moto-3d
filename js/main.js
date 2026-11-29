@@ -3,6 +3,7 @@
 
   const TIME_PRESETS = {
     morning: {
+      short: 'Утро',
       label: 'Утро • 07:15',
       sky: 0xd9a77e,
       fog: 0xd8b18c,
@@ -15,6 +16,7 @@
       isNight: false
     },
     day: {
+      short: 'День',
       label: 'День • 14:30',
       sky: 0x82b8d9,
       fog: 0x99c4dc,
@@ -27,6 +29,7 @@
       isNight: false
     },
     sunset: {
+      short: 'Закат',
       label: 'Закат • 20:10',
       sky: 0xc26e53,
       fog: 0xb66c58,
@@ -39,6 +42,7 @@
       isNight: false
     },
     night: {
+      short: 'Ночь',
       label: 'Ночь • 23:45',
       sky: 0x0c1322,
       fog: 0x101829,
@@ -52,7 +56,51 @@
     }
   };
 
+  const WEATHER_PRESETS = {
+    clear: {
+      label: 'Ясно',
+      cloudTintDay: null,
+      cloudTintNight: null,
+      tintLerp: 0,
+      fogMul: 1.0,
+      sunMul: 1.0,
+      hemiMul: 1.0,
+      rain: false
+    },
+    cloudy: {
+      label: 'Пасмурно',
+      cloudTintDay: 0x7e8a94,
+      cloudTintNight: 0x141b26,
+      tintLerp: 0.56,
+      fogMul: 1.65,
+      sunMul: 0.46,
+      hemiMul: 0.88,
+      rain: false
+    },
+    rain: {
+      label: 'Дождь',
+      cloudTintDay: 0x57636e,
+      cloudTintNight: 0x0f151f,
+      tintLerp: 0.74,
+      fogMul: 2.35,
+      sunMul: 0.30,
+      hemiMul: 0.78,
+      rain: true
+    },
+    fog: {
+      label: 'Туман',
+      cloudTintDay: 0xbac4ca,
+      cloudTintNight: 0x1c2533,
+      tintLerp: 0.82,
+      fogMul: 5.8,
+      sunMul: 0.42,
+      hemiMul: 0.90,
+      rain: false
+    }
+  };
+
   const TIME_ORDER = ['morning', 'day', 'sunset', 'night'];
+  const WEATHER_ORDER = ['clear', 'cloudy', 'rain', 'fog'];
   const CAMERA_MODES = [
     'Дальняя камера',
     'Ближняя камера',
@@ -233,9 +281,36 @@
     physics.setBikeSpec(bikeRig.spec);
 
     let timeMode = 'day';
+    let weatherMode = 'clear';
     let headlightOn = true;
     let cameraMode = 0;
     let highQuality = true;
+
+    // Трёхмерные капли дождя вокруг камеры
+    const RAIN_COUNT = 520;
+    const rainPositions = new Float32Array(RAIN_COUNT * 6);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const rx = (Math.random() - 0.5) * 34;
+      const ry = Math.random() * 18;
+      const rz = (Math.random() - 0.5) * 34;
+      const idx = i * 6;
+      rainPositions[idx] = rx;
+      rainPositions[idx + 1] = ry;
+      rainPositions[idx + 2] = rz;
+      rainPositions[idx + 3] = rx - 0.12;
+      rainPositions[idx + 4] = ry - 0.52;
+      rainPositions[idx + 5] = rz - 0.08;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = new THREE.LineBasicMaterial({ color: 0xbcd4ea, transparent: true, opacity: 0.42 });
+    const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    rainLines.visible = false;
+    rainLines.frustumCulled = false;
+    scene.add(rainLines);
+    const tmpTintCol = new THREE.Color();
+    const tmpSkyCol = new THREE.Color();
+    const tmpFogCol = new THREE.Color();
 
     const raceState = {
       active: false,
@@ -275,20 +350,40 @@
       pushLocalOnlineState();
     }
 
-    function applyTimeOfDay(mode) {
-      timeMode = mode;
-      const p = TIME_PRESETS[mode];
-      scene.background.setHex(p.sky);
-      scene.fog.color.setHex(p.fog);
+    function applyEnvironment(nextTime, nextWeather, opts) {
+      const t = TIME_PRESETS[nextTime] ? nextTime : timeMode;
+      const w = WEATHER_PRESETS[nextWeather] ? nextWeather : weatherMode;
+      timeMode = t;
+      weatherMode = w;
+
+      const p = TIME_PRESETS[t];
+      const wp = WEATHER_PRESETS[w];
+      tmpSkyCol.setHex(p.sky);
+      tmpFogCol.setHex(p.fog);
+
+      if (wp.tintLerp > 0) {
+        const tintHex = p.isNight ? wp.cloudTintNight : wp.cloudTintDay;
+        tmpTintCol.setHex(tintHex);
+        tmpSkyCol.lerp(tmpTintCol, wp.tintLerp);
+        tmpFogCol.lerp(tmpTintCol, wp.tintLerp);
+      }
+
+      scene.background.copy(tmpSkyCol);
+      scene.fog.color.copy(tmpFogCol);
       const isTest = world.getMapMode && world.getMapMode() === 'test';
-      scene.fog.density = p.isNight ? (isTest ? 0.0014 : 0.0022) : (isTest ? 0.00075 : 0.0014);
+      const baseFog = p.isNight ? (isTest ? 0.0014 : 0.0022) : (isTest ? 0.00075 : 0.0014);
+      scene.fog.density = baseFog * wp.fogMul;
+
       sunLight.color.setHex(p.sunColor);
-      sunLight.intensity = p.sunIntensity;
+      sunLight.intensity = p.sunIntensity * wp.sunMul;
       hemiLight.color.setHex(p.hemiSky);
       hemiLight.groundColor.setHex(p.hemiGround);
-      hemiLight.intensity = p.hemiIntensity;
-      starMat.opacity = p.isNight ? 0.85 : 0;
+      hemiLight.intensity = p.hemiIntensity * wp.hemiMul;
+      starMat.opacity = (p.isNight && w === 'clear') ? 0.85 : 0;
       scene.environment = p.isNight ? envNight : envDay;
+
+      rainLines.visible = !!wp.rain;
+      physics.setWeather(w);
 
       world.nightLights.forEach((l) => {
         l.intensity = p.isNight ? 2.4 : 0;
@@ -296,6 +391,19 @@
       world.emissiveMats.forEach((m) => {
         m.emissiveIntensity = p.isNight ? 0.95 : 0.04;
       });
+
+      if (hud) {
+        hud.setActiveTimeButton(t);
+        hud.setActiveWeatherButton(w);
+      }
+      multiplayer.setLocalEnv(t, w);
+      if (opts && opts.broadcast) {
+        multiplayer.sendEnv(t, w);
+      }
+    }
+
+    function applyTimeOfDay(mode, broadcast) {
+      applyEnvironment(mode, weatherMode, { broadcast: !!broadcast });
     }
 
     function switchMapMode(nextMode) {
@@ -305,13 +413,13 @@
       raceState.total = world.raceCheckpoints.length;
       raceState.target = world.raceCheckpoints[0];
       cpGroup.visible = false;
-      applyTimeOfDay(timeMode);
+      applyEnvironment(timeMode, weatherMode, { broadcast: false });
       if (m === 'test') {
         physics.teleport(0, 12, 0);
-        hud.showToast('Карта: Тестовый полигон (Сетка)');
+        hud.showToast('Тестовый полигон');
       } else {
         physics.teleport(0, 8, 0);
-        hud.showToast('Карта: Советский открытый мир');
+        hud.showToast('Советская карта');
       }
       hud.setActiveMapUI(m);
       pushLocalOnlineState();
@@ -380,6 +488,11 @@
         physics.refuelCurrentBike(ml);
         pushLocalOnlineState();
         hud.showToast('Бак заправлен (' + (bikeRig.spec.twoStroke ? `смесь ${ml} мл/л` : 'АИ-76') + ')');
+      },
+      onDrainFuel: () => {
+        physics.drainCurrentFuel();
+        pushLocalOnlineState();
+        hud.showToast('Бак слит (0%) — зажмите W, чтобы толкать за рога');
       },
       onRepairCpg: () => {
         physics.repairCpg();
@@ -491,7 +604,16 @@
         if (visible) clearTouchInputs();
       },
       onSetMapMode: (mode) => switchMapMode(mode),
-      onSetTime: (mode) => applyTimeOfDay(mode),
+      onSetTime: (mode) => applyEnvironment(mode, weatherMode, { broadcast: true }),
+      onSetWeather: (w) => applyEnvironment(timeMode, w, { broadcast: true }),
+      onSendChat: (text) => {
+        const safe = String(text || '').trim().slice(0, 140);
+        if (!safe) return;
+        hud.addChatMessage({ name: multiplayer.localName, text: safe });
+        if (!multiplayer.sendChat(safe)) {
+          hud.addChatMessage({ system: true, text: 'Вы не в сети — сообщение видно только вам' });
+        }
+      },
       onTeleport: (spawnId) => {
         const spawns = {
           test_start: [0, 12, 0],
@@ -518,27 +640,38 @@
     });
 
     physics.onStunt = (airTime) => hud.showStunt(airTime);
-    physics.onSeize = () => hud.showToast('КЛИН ЦПГ! Нехватка масла! Переберите поршневую в Меню [Tab] или у гаражей');
-    physics.onEmptyFuel = () => hud.showToast('КОНЧИЛСЯ БЕНЗИН! Заправьтесь в Меню [Tab] или на АЗС №76');
+    physics.onCrash = () => hud.showToast('Падение! Нажмите W или R для подъёма');
+    physics.onPushStart = (seized) => hud.showToast(seized ? 'Клин мотора — тащим за рога' : 'Пустой бак — тащим за рога');
+    physics.onSeize = () => hud.showToast('Клин ЦПГ! Нехватка масла — Меню [Tab]');
+    physics.onEmptyFuel = () => hud.showToast('Кончился бензин — тащите [W] или Меню [Tab]');
     physics.onKickFail = (attempt, needed, cpgHealth) => {
-      hud.showToast(`Износ ЦПГ (${Math.round(cpgHealth)}%): не схватил (${attempt}/${needed}) — дёрните ещё!`);
+      hud.showToast(`Износ ЦПГ ${Math.round(cpgHealth)}% (${attempt}/${needed})`);
     };
     physics.onKickStart = (ok) => multiplayer.sendKick(ok);
     physics.onGearShift = (dir) => multiplayer.sendShift(dir);
 
     multiplayer.onStatusChange = (snap) => hud.updateOnlineUI(snap);
     multiplayer.onToast = (txt) => hud.showToast(txt);
+    multiplayer.onChat = (entry) => hud.addChatMessage(entry);
+    multiplayer.onEnvSync = (env, senderName) => {
+      if (!env) return;
+      applyEnvironment(env.timeMode || timeMode, env.weatherMode || weatherMode, { broadcast: false });
+      if (senderName) {
+        const lbl = `${TIME_PRESETS[timeMode].short} • ${WEATHER_PRESETS[weatherMode].label}`;
+        hud.addChatMessage({ system: true, text: `${senderName}: погода ${lbl}` });
+      }
+    };
     multiplayer.onPeerConnected = (roomCode, count) => {
       pushLocalOnlineState();
       if (roomCode && roomCode !== 'P2P') {
         const label = roomCode === 'main' ? 'Общий мир' : `комната ${roomCode}`;
-        hud.showToast(`В сети: ${label} (${count}/16 игроков)`);
+        hud.addChatMessage({ system: true, text: `Подключено: ${label} (${count}/16)` });
       } else {
-        hud.showToast('Соединение P2P установлено!');
+        hud.addChatMessage({ system: true, text: 'Соединение P2P установлено' });
       }
     };
     multiplayer.onPeerDisconnected = () => {
-      hud.showToast('Вы вышли из сетевой игры');
+      hud.addChatMessage({ system: true, text: 'Вы отключились от сервера' });
     };
     hud.updateOnlineUI(multiplayer.getStatusSnapshot());
     pushLocalOnlineState();
@@ -685,12 +818,10 @@
       orbitPitchOffset = 0;
       resetHeadLook();
       if (cameraMode !== 2) releasePointerLock();
-      hud.showToast(CAMERA_MODES[cameraMode]);
     }
 
     function toggleHeadlightAction() {
       headlightOn = !headlightOn;
-      hud.showToast(headlightOn ? 'Фара включена' : 'Фара выключена');
     }
 
     function triggerHornAction() {
@@ -704,12 +835,11 @@
       if (physics.engineStarted) {
         if (Math.abs(physics.speed) < 2.2) {
           physics.toggleEngine();
-          hud.showToast('Двигатель заглушён ([K] или [W] — кикстартер)');
         } else {
-          hud.showToast('Остановитесь, чтобы заглушить двигатель');
+          hud.showToast('Остановитесь, чтобы заглушить');
         }
-      } else if (physics.triggerKickstart()) {
-        hud.showToast('Заводим кикстартером!');
+      } else {
+        physics.triggerKickstart();
       }
     }
 
@@ -851,7 +981,8 @@
       if (typingInField) {
         if (code === 'Escape') {
           tgt.blur();
-          hud.toggleGarage();
+          if (tgt.id === 'chat-input') hud.closeChat();
+          else hud.toggleGarage();
         }
         return;
       }
@@ -861,8 +992,18 @@
       }
 
       if (code === 'Tab' || code === 'Escape') {
+        if (hud.isChatOpen()) {
+          hud.closeChat();
+          return;
+        }
         releasePointerLock();
         hud.toggleGarage();
+        return;
+      }
+
+      if (code === 'KeyY' && !e.repeat && !hud.isGarageVisible()) {
+        e.preventDefault();
+        hud.openChat();
         return;
       }
 
@@ -897,7 +1038,6 @@
             resetHeadLook();
           } else if (Math.abs(headYawTarget) > 0.04 || Math.abs(headPitchTarget) > 0.04) {
             resetHeadLook();
-            hud.showToast('Взгляд по центру');
           } else {
             toggleFirstPersonPointerLock();
           }
@@ -907,13 +1047,15 @@
         if (code === 'KeyT') {
           const nextIdx = (TIME_ORDER.indexOf(timeMode) + 1) % TIME_ORDER.length;
           const nextMode = TIME_ORDER[nextIdx];
-          applyTimeOfDay(nextMode);
-          hud.setActiveTimeButton(nextMode);
-          hud.showToast(TIME_PRESETS[nextMode].label);
+          applyEnvironment(nextMode, weatherMode, { broadcast: true });
         }
         if (code === 'KeyR') {
-          physics.recoverToRoad();
-          hud.showToast('Возврат на дорогу');
+          if (physics.fallen) {
+            physics.recoverFromFall();
+          } else {
+            physics.recoverToRoad();
+            hud.showToast('Возврат на дорогу');
+          }
         }
         if (code === 'KeyF') {
           toggleRace();
@@ -922,6 +1064,9 @@
           switchMapMode(world.getMapMode() === 'test' ? 'soviet' : 'test');
         }
         if (code === 'KeyK') triggerKickOrStopAction();
+        if (code === 'KeyG' && activeServiceZone && !hud.isGarageVisible()) {
+          confirmServiceZoneAction();
+        }
       }
     });
 
@@ -989,7 +1134,7 @@
     document.addEventListener('webkitfullscreenchange', onFullscreenChanged);
     window.addEventListener('resize', handleViewportResize);
 
-    applyTimeOfDay('day');
+    applyEnvironment('day', 'clear', { broadcast: false });
     physics.teleport(0, 12, 0);
     applyCurrentAppearance();
     hud.setActiveMapUI('test');
@@ -1003,20 +1148,50 @@
       physics.uralHasSidecar
     );
 
+    // Автоматический вход на общий сервер при запуске (если известен URL сервера)
+    const defaultServerUrl = multiplayer.getDefaultServerUrl();
+    if (defaultServerUrl) {
+      multiplayer.connectWsRoom({ serverUrl: defaultServerUrl, roomCode: 'main', create: false });
+    }
+
     const camPos = new THREE.Vector3(-2.6, 1.7, 9.0);
     const camLook = new THREE.Vector3(0, 0.9, 12);
     let lastTime = performance.now();
-    let azsToastCooldown = 0;
-    let garageServiceCooldown = 0;
     let menuSpinTime = 0;
+    let activeServiceZone = null;
+    const zoneActionBtn = document.getElementById('zone-action-btn');
+
+    function confirmServiceZoneAction() {
+      if (!activeServiceZone) return;
+      if (activeServiceZone.id === 'azs') {
+        physics.refuelCurrentBike();
+        pushLocalOnlineState();
+        hud.showToast('АЗС-76: Залит полный бак с вашей смесью!');
+      } else if (activeServiceZone.id === 'garage') {
+        physics.repairCpg();
+        physics.refuelCurrentBike();
+        pushLocalOnlineState();
+        hud.showToast('ГСК «Сигнал»: ЦПГ восстановлена и бак заправлен!');
+      }
+    }
+
+    if (zoneActionBtn) {
+      zoneActionBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        confirmServiceZoneAction();
+      });
+    }
 
     window.SovietMoto.state = {
       physics,
       world,
       multiplayer,
+      hud,
       switchBike,
       switchMapMode,
       applyTimeOfDay,
+      applyEnvironment,
+      getEnvironment: () => ({ timeMode, weatherMode }),
       getCameraMode: () => cameraMode
     };
 
@@ -1048,7 +1223,7 @@
         bikeRig.chassis.rotation.set(0, 0, standLean, 'YXZ');
         bikeRig.forkGroup.rotation.y = 0;
         if (bikeRig.updateSuspension) {
-          bikeRig.updateSuspension(0, 0);
+          bikeRig.updateSuspension(0, 0, 0);
         }
         if (bikeRig.setSidecarEnabled) {
           bikeRig.setSidecarEnabled(hasSc);
@@ -1102,30 +1277,30 @@
 
       const isSovietMap = (world.getMapMode && world.getMapMode() === 'soviet');
 
-      // Заправка на АЗС №76 (только на Советской карте)
-      if (azsToastCooldown > 0) azsToastCooldown -= dt;
-      if (isSovietMap && !inMenu && azsToastCooldown <= 0 && Math.hypot(physics.pos.x + 42, physics.pos.z + 135) < 7.5) {
-        const st = physics.getBikeState();
-        if (st.fuel < 98) {
-          physics.refuelCurrentBike();
-          hud.showToast('АЗС-76: Залит полный бак с вашей смесью!');
-        } else {
-          hud.showToast('АЗС-76: Бак полный, счастливого пути!');
+      // Интерактивные маркеры у АЗС №76 и Гаражного кооператива ГСК «Сигнал»
+      activeServiceZone = null;
+      if (isSovietMap && world.serviceZones) {
+        const zones = world.serviceZones;
+        for (let i = 0; i < zones.length; i++) {
+          const zn = zones[i];
+          if (zn.beaconMesh) {
+            zn.beaconMesh.rotation.y += dt * 1.6;
+            zn.beaconMesh.position.y = zn.baseY + 0.95 + Math.sin(now * 0.003 + i) * 0.14;
+          }
+          if (!inMenu && Math.hypot(physics.pos.x - zn.x, physics.pos.z - zn.z) <= zn.radius) {
+            activeServiceZone = zn;
+          }
         }
-        azsToastCooldown = 12;
       }
-
-      // Обслуживание и ремонт ЦПГ у Гаражного кооператива (только на Советской карте)
-      if (garageServiceCooldown > 0) garageServiceCooldown -= dt;
-      if (isSovietMap && !inMenu && garageServiceCooldown <= 0 &&
-          physics.pos.x > -24 && physics.pos.x < -5.8 &&
-          physics.pos.z > -16 && physics.pos.z < 28) {
-        const st = physics.getBikeState();
-        if (st.cpgHealth < 98 || st.fuel < 95) {
-          physics.repairCpg();
-          physics.refuelCurrentBike();
-          hud.showToast('ГСК «Сигнал»: ЦПГ восстановлена и бак заправлен!');
-          garageServiceCooldown = 10;
+      if (zoneActionBtn) {
+        if (activeServiceZone && !inMenu) {
+          zoneActionBtn.style.display = 'block';
+          zoneActionBtn.classList.toggle('garage-zone', activeServiceZone.id === 'garage');
+          zoneActionBtn.textContent = activeServiceZone.id === 'azs'
+            ? '⛽ АЗС-76: Заправить бак [G]'
+            : '🔧 ГСК «Сигнал»: Ремонт ЦПГ + Бак [G]';
+        } else {
+          zoneActionBtn.style.display = 'none';
         }
       }
 
@@ -1270,6 +1445,33 @@
         camera.lookAt(camLook);
       }
 
+      if (rainLines.visible) {
+        rainLines.position.set(camera.position.x, Math.max(0, camera.position.y - 4), camera.position.z);
+        const posAttr = rainGeo.getAttribute('position');
+        const arr = posAttr.array;
+        const dropDy = 24 * dt;
+        const windDx = -3.4 * dt;
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          const idx = i * 6;
+          arr[idx] += windDx;
+          arr[idx + 1] -= dropDy;
+          arr[idx + 3] += windDx;
+          arr[idx + 4] -= dropDy;
+          if (arr[idx + 1] < -2) {
+            const rx = (Math.random() - 0.5) * 34;
+            const ry = 14 + Math.random() * 6;
+            const rz = (Math.random() - 0.5) * 34;
+            arr[idx] = rx;
+            arr[idx + 1] = ry;
+            arr[idx + 2] = rz;
+            arr[idx + 3] = rx - 0.12;
+            arr[idx + 4] = ry - 0.52;
+            arr[idx + 5] = rz - 0.08;
+          }
+        }
+        posAttr.needsUpdate = true;
+      }
+
       multiplayer.update(
         dt,
         physics,
@@ -1279,11 +1481,12 @@
         curMapMode
       );
 
+      const envHudLabel = `${TIME_PRESETS[timeMode].short} • ${WEATHER_PRESETS[weatherMode].label}`;
       hud.update(
         dt,
         physics,
         headlightOn,
-        TIME_PRESETS[timeMode].label,
+        envHudLabel,
         traffic.getObstacles(),
         raceState,
         multiplayer.getRemoteMinimapInfo(curMapMode)

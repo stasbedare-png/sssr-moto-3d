@@ -10,12 +10,13 @@
   <div id="game-root">
     <canvas id="game-canvas"></canvas>
 
-    <!-- Верхняя панель информации -->
+    <!-- Верхняя панель информации (минималистичная) -->
     <div id="top-bar" class="hud-panel">
       <div class="top-left">
         <div class="brand-badge">СССР МОТО</div>
-        <div id="location-label" class="location-pill">Гаражный кооператив</div>
-        <div id="time-label" class="time-pill">День • 14:30</div>
+        <div id="location-label" class="location-pill">Полигон</div>
+        <div id="time-label" class="time-pill">День • Ясно</div>
+        <div id="online-top-pill" class="online-top-pill offline" title="Сетевой статус">Офлайн</div>
       </div>
       <div class="top-center" id="race-banner" style="display: none;">
         <span id="race-status">Точка 1 / 10</span>
@@ -24,26 +25,39 @@
       </div>
       <div class="top-right">
         <div id="airtime-popup" class="stunt-popup" style="display: none;"></div>
+        <button id="btn-chat-toggle" class="hud-btn hud-icon-btn" title="Чат (Y)" aria-label="Чат">💬 <span class="kb-only">Чат</span></button>
         <button id="btn-fullscreen" class="hud-btn hud-icon-btn" title="Полноэкранный режим" aria-label="Полноэкранный режим">⛶ <span class="fs-label">Экран</span></button>
-        <button id="btn-garage" class="hud-btn" title="Меню, гараж и топливо (Tab)">Меню<span class="kb-only"> [Tab]</span></button>
+        <button id="btn-garage" class="hud-btn" title="Меню и настройки (Tab)">Меню<span class="kb-only"> [Tab]</span></button>
       </div>
     </div>
 
-    <!-- Уведомления по центру сверху -->
+    <!-- Тихое компактное уведомление без перекрытия экрана -->
     <div id="toast-box" class="toast-box" aria-live="polite"></div>
+
+    <!-- Кнопка подтверждения действия на маркере ГСК / АЗС -->
+    <button type="button" id="zone-action-btn" class="zone-action-btn" style="display: none;"></button>
+
+    <!-- Компактный чат поверх мира -->
+    <div id="chat-wrap" class="chat-wrap">
+      <div id="chat-messages" class="chat-messages"></div>
+      <form id="chat-form" class="chat-form" style="display: none;">
+        <input id="chat-input" type="text" maxlength="140" placeholder="Написать в чат... [Enter]" autocomplete="off" />
+        <button type="submit" id="chat-send-btn" class="hud-btn">OK</button>
+      </form>
+    </div>
 
     <!-- Миникарта (левый нижний угол) -->
     <div id="minimap-wrap" class="hud-panel">
       <canvas id="minimap-canvas" width="190" height="190"></canvas>
       <div class="minimap-legend">
-        <span id="coords-label">X: 0  Z: 0</span>
-        <span id="surface-label">Асфальт</span>
+        <span id="coords-label">0, 0</span>
+        <span id="surface-label">Сетка</span>
       </div>
     </div>
 
-    <!-- Панель приборов и 2Т-телеметрии (правый нижний угол) -->
+    <!-- Минималистичный спидометр и основные шкалы (правый нижний угол) -->
     <div id="dash-wrap" class="hud-panel">
-      <canvas id="speedo-canvas" width="230" height="210"></canvas>
+      <canvas id="speedo-canvas" width="210" height="186"></canvas>
       <div class="dash-indicators">
         <span id="ind-headlight" class="dash-ind" title="Фара (L)">ФАРА</span>
         <span id="ind-gear" class="dash-ind active">N</span>
@@ -67,33 +81,12 @@
         </div>
         <div class="mech-mix-row">
           <span>СМЕСЬ</span>
-          <strong id="hud-mix-val" class="mix-ok">1:30 • Норма</strong>
+          <strong id="hud-mix-val" class="mix-ok">1:30</strong>
         </div>
       </div>
       <div class="dash-odometer">
-        <span>ПРОБЕГ</span>
-        <strong id="odo-value">0.0 км</strong>
+        <span id="odo-value">0.0 км</span>
       </div>
-    </div>
-
-    <!-- Компактная подсказка управления -->
-    <div id="controls-strip" class="hud-panel">
-      <span><b>W/S</b> или <b>↑/↓</b> Газ / Тормоз</span>
-      <span><b>A/D</b> или <b>←/→</b> Руль</span>
-      <span><b>Пробел</b> Дрифт</span>
-      <span><b>Shift</b> Форсаж / Вилли</span>
-      <span><b>1–4</b> Мотоцикл</span>
-      <span><b>C</b> Камера</span>
-      <span><b>Q/E • Мышь</b> Голова (1-е лицо)</span>
-      <span><b>V</b> Курсор / Центр</span>
-      <span><b>L</b> Фара</span>
-      <span><b>K</b> Кикстартер</span>
-      <span><b>H</b> Сигнал</span>
-      <span><b>T</b> Время</span>
-      <span><b>F</b> Заезд</span>
-      <span><b>R</b> На дорогу</span>
-      <span><b>M</b> Полигон/Карта</span>
-      <span><b>Tab</b> Меню</span>
     </div>
 
     <!-- Сенсорное управление для телефонов и планшетов -->
@@ -267,7 +260,10 @@
                 <strong id="menu-fuel-text" class="val-highlight">100%</strong>
               </div>
               <div class="stat-bar big-bar"><div id="menu-fuel-bar" class="stat-fill fuel-fill" style="width:100%"></div></div>
-              <button id="btn-refuel" class="ctrl-btn full-btn" style="margin-top:10px;">Залить полный бак с выбранной смесью</button>
+              <div class="btn-row" style="margin-top:10px;">
+                <button id="btn-refuel" class="ctrl-btn" style="flex:1;">Залить полный бак</button>
+                <button id="btn-drain-fuel" class="mini-btn" title="Слить старую смесь и опустошить бак">Слить бак</button>
+              </div>
             </div>
 
             <div class="editor-block" id="oil-mix-block">
@@ -318,12 +314,22 @@
             </div>
 
             <div class="editor-block">
-              <div class="garage-section-title">Время суток</div>
+              <div class="garage-section-title">Время суток (общее в комнате)</div>
               <div class="btn-row" id="time-buttons">
                 <button class="pill-btn" data-time="morning">Утро</button>
                 <button class="pill-btn active" data-time="day">День</button>
                 <button class="pill-btn" data-time="sunset">Закат</button>
                 <button class="pill-btn" data-time="night">Ночь</button>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="garage-section-title">Погода (общая в комнате)</div>
+              <div class="btn-row" id="weather-buttons">
+                <button class="pill-btn active" data-weather="clear">Ясно</button>
+                <button class="pill-btn" data-weather="cloudy">Пасмурно</button>
+                <button class="pill-btn" data-weather="rain">Дождь</button>
+                <button class="pill-btn" data-weather="fog">Туман</button>
               </div>
             </div>
 
@@ -357,6 +363,20 @@
                 <button id="btn-fullscreen-menu" class="ctrl-btn">Полный экран: ВЫКЛ</button>
               </div>
             </div>
+
+            <details class="editor-block online-details">
+              <summary>Справка по клавишам</summary>
+              <div class="controls-help-grid">
+                <span><b>W/S</b> или <b>↑/↓</b> — Газ / Тормоз / Толкать при пустом баке</span>
+                <span><b>A/D</b> или <b>←/→</b> — Поворот руля</span>
+                <span><b>Пробел</b> — Дрифт • <b>Shift</b> — Форсаж / Вилли</span>
+                <span><b>1–4</b> — Выбор мотоцикла • <b>C</b> — Камера</span>
+                <span><b>Q/E • Мышь</b> — Голова (1-е лицо) • <b>V</b> — Курсор</span>
+                <span><b>L</b> — Фара • <b>K</b> — Кикстартер • <b>H</b> — Сигнал</span>
+                <span><b>T</b> — Время суток • <b>Y</b> — Чат • <b>G</b> — Действие (АЗС/ГСК)</span>
+                <span><b>F</b> — Заезд • <b>M</b> — Полигон / Карта • <b>R</b> — На дорогу • <b>Tab</b> — Меню</span>
+              </div>
+            </details>
           </div>
 
           <!-- Вкладка 5: Онлайн игра (Render WebSocket до 16 игроков + резервный P2P) -->

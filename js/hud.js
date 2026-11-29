@@ -46,6 +46,7 @@
 
       this.locEl = document.getElementById('location-label');
       this.timeEl = document.getElementById('time-label');
+      this.onlineTopPill = document.getElementById('online-top-pill');
       this.coordsEl = document.getElementById('coords-label');
       this.surfEl = document.getElementById('surface-label');
       this.headEl = document.getElementById('ind-headlight');
@@ -58,12 +59,20 @@
       this.hudCpgRow = document.getElementById('hud-cpg-row');
       this.hudCpgBar = document.getElementById('hud-cpg-bar');
       this.hudCpgVal = document.getElementById('hud-cpg-val');
+      this.hudDirtRow = document.getElementById('hud-dirt-row');
       this.hudDirtBar = document.getElementById('hud-dirt-bar');
       this.hudDirtVal = document.getElementById('hud-dirt-val');
       this.hudMixVal = document.getElementById('hud-mix-val');
 
       this.toastBox = document.getElementById('toast-box');
+      this.toastTimer = null;
       this.airPopup = document.getElementById('airtime-popup');
+
+      this.chatWrap = document.getElementById('chat-wrap');
+      this.chatMsgsEl = document.getElementById('chat-messages');
+      this.chatForm = document.getElementById('chat-form');
+      this.chatInput = document.getElementById('chat-input');
+      this.chatFadeTimer = null;
 
       this.raceBanner = document.getElementById('race-banner');
       this.raceStatus = document.getElementById('race-status');
@@ -77,6 +86,7 @@
       this.airHideTimer = 0;
       this.mapStatic = this.buildStaticMinimap();
       this.setupMenuUI();
+      this.setupChatUI();
       document.body.classList.add('menu-open');
     }
 
@@ -404,6 +414,12 @@
       document.getElementById('btn-refuel').addEventListener('click', () => {
         this.callbacks.onRefuel(Number(oilSlider.value));
       });
+      const drainBtn = document.getElementById('btn-drain-fuel');
+      if (drainBtn) {
+        drainBtn.addEventListener('click', () => {
+          if (this.callbacks.onDrainFuel) this.callbacks.onDrainFuel();
+        });
+      }
       document.getElementById('btn-repair-cpg').addEventListener('click', () => {
         this.callbacks.onRepairCpg();
       });
@@ -492,6 +508,13 @@
         btn.addEventListener('click', () => {
           this.setActiveTimeButton(btn.dataset.time);
           this.callbacks.onSetTime(btn.dataset.time);
+        });
+      });
+
+      document.querySelectorAll('#weather-buttons .pill-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.setActiveWeatherButton(btn.dataset.weather);
+          if (this.callbacks.onSetWeather) this.callbacks.onSetWeather(btn.dataset.weather);
         });
       });
 
@@ -677,6 +700,19 @@
         badge.className = 'online-badge ' + cls;
       }
 
+      if (this.onlineTopPill) {
+        if (snap.connected) {
+          this.onlineTopPill.textContent = `Онлайн ${snap.playerCount || 1}/${snap.maxPlayers || 16}`;
+          this.onlineTopPill.className = 'online-top-pill online';
+        } else if (snap.status === 'waking' || snap.status === 'connecting' || snap.status === 'waiting') {
+          this.onlineTopPill.textContent = 'Вход в сеть...';
+          this.onlineTopPill.className = 'online-top-pill waking';
+        } else {
+          this.onlineTopPill.textContent = 'Офлайн';
+          this.onlineTopPill.className = 'online-top-pill offline';
+        }
+      }
+
       const pill = document.getElementById('online-room-pill');
       const codeEl = document.getElementById('online-room-code');
       const copyBtn = document.getElementById('btn-room-copy');
@@ -829,6 +865,89 @@
       });
     }
 
+    setActiveWeatherButton(mode) {
+      document.querySelectorAll('#weather-buttons .pill-btn').forEach((el) => {
+        el.classList.toggle('active', el.dataset.weather === mode);
+      });
+    }
+
+    setupChatUI() {
+      const btn = document.getElementById('btn-chat-toggle');
+      if (btn) {
+        btn.addEventListener('click', () => {
+          if (this.isChatOpen()) this.closeChat();
+          else this.openChat();
+        });
+      }
+      if (this.chatForm) {
+        this.chatForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const txt = this.chatInput ? this.chatInput.value.trim() : '';
+          if (txt && this.callbacks.onSendChat) {
+            this.callbacks.onSendChat(txt);
+          }
+          if (this.chatInput) this.chatInput.value = '';
+          this.closeChat();
+        });
+      }
+    }
+
+    isChatOpen() {
+      return !!(this.chatForm && this.chatForm.style.display !== 'none');
+    }
+
+    openChat() {
+      if (!this.chatForm || !this.chatInput) return;
+      this.chatForm.style.display = 'flex';
+      if (this.chatWrap) {
+        this.chatWrap.classList.add('open');
+        this.chatWrap.classList.remove('faded');
+      }
+      const btn = document.getElementById('btn-chat-toggle');
+      if (btn) btn.classList.add('active');
+      setTimeout(() => this.chatInput.focus(), 10);
+    }
+
+    closeChat() {
+      if (!this.chatForm) return;
+      this.chatForm.style.display = 'none';
+      if (this.chatInput) this.chatInput.blur();
+      if (this.chatWrap) this.chatWrap.classList.remove('open');
+      const btn = document.getElementById('btn-chat-toggle');
+      if (btn) btn.classList.remove('active');
+      this._scheduleChatFade();
+    }
+
+    _scheduleChatFade() {
+      clearTimeout(this.chatFadeTimer);
+      this.chatFadeTimer = setTimeout(() => {
+        if (this.chatWrap && !this.isChatOpen()) {
+          this.chatWrap.classList.add('faded');
+        }
+      }, 7000);
+    }
+
+    addChatMessage(entry) {
+      if (!this.chatMsgsEl || !entry || !entry.text) return;
+      const el = document.createElement('div');
+      el.className = 'chat-msg' + (entry.system ? ' system' : '');
+      if (entry.system) {
+        el.textContent = entry.text;
+      } else {
+        const who = document.createElement('span');
+        who.className = 'chat-author';
+        who.textContent = (entry.name || 'Игрок') + ':';
+        el.appendChild(who);
+        el.appendChild(document.createTextNode(entry.text));
+      }
+      this.chatMsgsEl.appendChild(el);
+      while (this.chatMsgsEl.children.length > 6) {
+        this.chatMsgsEl.removeChild(this.chatMsgsEl.firstChild);
+      }
+      if (this.chatWrap) this.chatWrap.classList.remove('faded');
+      this._scheduleChatFade();
+    }
+
     syncFullscreenUI(isFs) {
       const topBtn = document.getElementById('btn-fullscreen');
       if (topBtn) {
@@ -861,13 +980,16 @@
     }
 
     showToast(text) {
+      if (!this.toastBox) return;
+      clearTimeout(this.toastTimer);
+      this.toastBox.innerHTML = '';
       const el = document.createElement('div');
       el.className = 'toast-msg';
       el.textContent = text;
       this.toastBox.appendChild(el);
-      setTimeout(() => {
+      this.toastTimer = setTimeout(() => {
         if (el.parentNode) el.parentNode.removeChild(el);
-      }, 2800);
+      }, 1850);
     }
 
     showStunt(airTime) {
@@ -879,25 +1001,25 @@
 
     drawSpeedometer(speedKmh, rpmNorm) {
       const ctx = this.sctx;
-      const w = 230;
-      const h = 210;
+      const w = 210;
+      const h = 186;
       const cx = w * 0.5;
-      const cy = 112;
-      const r = 88;
+      const cy = 98;
+      const r = 79;
 
       ctx.clearRect(0, 0, w, h);
 
       ctx.beginPath();
-      ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
-      ctx.fillStyle = '#25292e';
+      ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(20, 24, 28, 0.9)';
       ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#9aa1a8';
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(255, 226, 178, 0.25)';
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#121518';
+      ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f1317';
       ctx.fill();
 
       const startAng = Math.PI * 0.78;
@@ -905,52 +1027,52 @@
       const span = endAng - startAng;
 
       ctx.beginPath();
-      ctx.arc(cx, cy, r - 28, startAng, startAng + span * Math.min(1, rpmNorm));
-      ctx.lineWidth = 5;
+      ctx.arc(cx, cy, r - 24, startAng, startAng + span * Math.min(1, rpmNorm));
+      ctx.lineWidth = 4.5;
       ctx.strokeStyle = rpmNorm > 0.85 ? '#d94534' : '#58a862';
       ctx.stroke();
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = 'bold 11px sans-serif';
+      ctx.font = 'bold 10px sans-serif';
       for (let v = 0; v <= 140; v += 10) {
         const t = v / 140;
         const ang = startAng + t * span;
         const isMajor = v % 20 === 0;
-        const inner = isMajor ? r - 15 : r - 9;
+        const inner = isMajor ? r - 13 : r - 8;
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
         ctx.lineTo(cx + Math.cos(ang) * (r - 3), cy + Math.sin(ang) * (r - 3));
-        ctx.lineWidth = isMajor ? 2.2 : 1.2;
+        ctx.lineWidth = isMajor ? 2 : 1;
         ctx.strokeStyle = v >= 120 ? '#e35644' : '#f2dfba';
         ctx.stroke();
 
         if (isMajor) {
-          const tx = cx + Math.cos(ang) * (r - 27);
-          const ty = cy + Math.sin(ang) * (r - 27);
+          const tx = cx + Math.cos(ang) * (r - 24);
+          const ty = cy + Math.sin(ang) * (r - 24);
           ctx.fillStyle = '#f2e4c9';
           ctx.fillText(String(v), tx, ty);
         }
       }
 
       ctx.fillStyle = '#8b9299';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.fillText('КМ/Ч', cx, cy + 36);
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.fillText('КМ/Ч', cx, cy + 30);
       ctx.fillStyle = '#e6a84c';
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText(String(Math.round(speedKmh)), cx, cy + 62);
+      ctx.font = 'bold 25px monospace';
+      ctx.fillText(String(Math.round(speedKmh)), cx, cy + 54);
 
       const speedNorm = Math.min(1, Math.max(0, speedKmh / 140));
       const needleAng = startAng + speedNorm * span;
       ctx.beginPath();
-      ctx.moveTo(cx - Math.cos(needleAng) * 14, cy - Math.sin(needleAng) * 14);
-      ctx.lineTo(cx + Math.cos(needleAng) * (r - 8), cy + Math.sin(needleAng) * (r - 8));
-      ctx.lineWidth = 3.2;
+      ctx.moveTo(cx - Math.cos(needleAng) * 12, cy - Math.sin(needleAng) * 12);
+      ctx.lineTo(cx + Math.cos(needleAng) * (r - 7), cy + Math.sin(needleAng) * (r - 7));
+      ctx.lineWidth = 3;
       ctx.strokeStyle = '#ff5436';
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
       ctx.fillStyle = '#c4c9ce';
       ctx.fill();
     }
@@ -1040,7 +1162,7 @@
 
       this.locEl.textContent = this.world.getLocationName(physics.pos.x, physics.pos.z);
       this.timeEl.textContent = timeLabel;
-      this.coordsEl.textContent = `X: ${Math.round(physics.pos.x)}  Z: ${Math.round(physics.pos.z)}`;
+      this.coordsEl.textContent = `${Math.round(physics.pos.x)}, ${Math.round(physics.pos.z)}`;
       this.surfEl.textContent = SURFACE_NAMES[physics.surface] || 'Дорога';
 
       this.headEl.className = 'dash-ind' + (headlightOn ? ' on-blue' : '');
@@ -1050,7 +1172,7 @@
       this.bikeEl.textContent = physics.bikeSpec.name;
       this.odoEl.textContent = physics.odometerKm.toFixed(1) + ' км';
 
-      // Обновление индикаторов топлива, смеси 2Т, загрязнения и ресурса ЦПГ
+      // Обновление компактных шкал (топливо, ЦПГ, грязь по факту)
       const st = physics.getBikeState();
       const is2T = !!physics.bikeSpec.twoStroke;
       const fuelPct = Math.round(st.fuel);
@@ -1059,6 +1181,7 @@
 
       this.hudFuelBar.style.width = fuelPct + '%';
       this.hudFuelVal.textContent = fuelPct + '%';
+      if (this.hudDirtRow) this.hudDirtRow.style.display = dirtPct > 0 ? 'grid' : 'none';
       if (this.hudDirtBar) this.hudDirtBar.style.width = dirtPct + '%';
       if (this.hudDirtVal) this.hudDirtVal.textContent = dirtPct + '%';
 
@@ -1070,17 +1193,17 @@
 
         const ratio = Math.max(10, Math.round(1000 / st.oilMl));
         if (st.oilMl < 22) {
-          this.hudMixVal.textContent = `1:${ratio} • МАЛО МАСЛА!`;
+          this.hudMixVal.textContent = `1:${ratio} МАЛО`;
           this.hudMixVal.className = 'mix-warn';
         } else if (st.oilMl > 45) {
-          this.hudMixVal.textContent = `1:${ratio} • ГУСТОЙ ДЫМ`;
+          this.hudMixVal.textContent = `1:${ratio} ДЫМ`;
           this.hudMixVal.className = 'mix-rich';
         } else {
-          this.hudMixVal.textContent = `1:${ratio} • Норма`;
+          this.hudMixVal.textContent = `1:${ratio}`;
           this.hudMixVal.className = 'mix-ok';
         }
       } else {
-        this.hudMixVal.textContent = '4Т • АИ-76 (картер)';
+        this.hudMixVal.textContent = '4Т • АИ-76';
         this.hudMixVal.className = 'mix-ok';
       }
 
