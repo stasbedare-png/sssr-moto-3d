@@ -466,6 +466,20 @@
         });
       }
 
+      const fsTopBtn = document.getElementById('btn-fullscreen');
+      if (fsTopBtn) {
+        fsTopBtn.addEventListener('click', () => {
+          if (this.callbacks.onToggleFullscreen) this.callbacks.onToggleFullscreen();
+        });
+      }
+
+      const fsMenuBtn = document.getElementById('btn-fullscreen-menu');
+      if (fsMenuBtn) {
+        fsMenuBtn.addEventListener('click', () => {
+          if (this.callbacks.onToggleFullscreen) this.callbacks.onToggleFullscreen();
+        });
+      }
+
       document.querySelectorAll('#map-buttons .pill-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (this.callbacks.onSetMapMode) {
@@ -813,6 +827,21 @@
       document.querySelectorAll('#time-buttons .pill-btn').forEach((el) => {
         el.classList.toggle('active', el.dataset.time === mode);
       });
+    }
+
+    syncFullscreenUI(isFs) {
+      const topBtn = document.getElementById('btn-fullscreen');
+      if (topBtn) {
+        topBtn.classList.toggle('active', !!isFs);
+        const lbl = topBtn.querySelector('.fs-label');
+        if (lbl) lbl.textContent = isFs ? 'Свернуть' : 'Экран';
+        topBtn.title = isFs ? 'Выйти из полноэкранного режима' : 'Полноэкранный режим';
+      }
+      const menuBtn = document.getElementById('btn-fullscreen-menu');
+      if (menuBtn) {
+        menuBtn.textContent = 'Полный экран: ' + (isFs ? 'ВКЛ' : 'ВЫКЛ');
+        menuBtn.classList.toggle('active', !!isFs);
+      }
     }
 
     setGarageVisible(visible) {

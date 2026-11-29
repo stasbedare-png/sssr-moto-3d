@@ -486,6 +486,7 @@
         return highQuality;
       },
       onCycleTouchMode: () => cycleTouchMode(),
+      onToggleFullscreen: () => toggleFullscreenAction(),
       onMenuVisibilityChange: (visible) => {
         if (visible) clearTouchInputs();
       },
@@ -937,12 +938,56 @@
       syncCombinedInput();
     });
 
-    window.addEventListener('resize', () => {
+    function handleViewportResize() {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
       updateTouchModeClass();
-    });
+    }
+
+    function isFullscreenActive() {
+      return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+    }
+
+    function toggleFullscreenAction() {
+      const el = document.documentElement;
+      const on = isFullscreenActive();
+      if (!on) {
+        const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+        if (!req) {
+          hud.showToast('На iPhone добавьте сайт на экран «Домой» через меню «Поделиться»');
+          return;
+        }
+        try {
+          const p = el.requestFullscreen
+            ? el.requestFullscreen({ navigationUI: 'hide' })
+            : req.call(el);
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              hud.showToast('Браузер не разрешил полноэкранный режим');
+            });
+          }
+        } catch (err) {
+          hud.showToast('Не удалось открыть полноэкранный режим');
+        }
+      } else {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+        if (exit) {
+          try {
+            const p = exit.call(document);
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (err) {}
+        }
+      }
+    }
+
+    const onFullscreenChanged = () => {
+      hud.syncFullscreenUI(isFullscreenActive());
+      handleViewportResize();
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChanged);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChanged);
+    window.addEventListener('resize', handleViewportResize);
 
     applyTimeOfDay('day');
     physics.teleport(0, 12, 0);

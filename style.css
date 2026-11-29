@@ -137,6 +137,19 @@ html, body, #game-root {
   border-color: var(--accent-amber);
 }
 
+.hud-btn.active {
+  background: rgba(230, 168, 76, 0.34);
+  border-color: #ffe29a;
+  color: #fff6df;
+}
+
+.hud-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
 .toast-box {
   position: fixed;
   top: 66px;
@@ -1125,6 +1138,12 @@ body.touch-mode .dash-odometer {
     font-size: 13px;
   }
   #controls-strip {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .kb-only, .fs-label {
     display: none;
   }
 }

@@ -144,6 +144,19 @@ html, body, #game-root {
   border-color: var(--accent-amber);
 }
 
+.hud-btn.active {
+  background: rgba(230, 168, 76, 0.34);
+  border-color: #ffe29a;
+  color: #fff6df;
+}
+
+.hud-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
 .toast-box {
   position: fixed;
   top: 66px;
@@ -1136,6 +1149,12 @@ body.touch-mode .dash-odometer {
   }
 }
 
+@media (max-width: 720px) {
+  .kb-only, .fs-label {
+    display: none;
+  }
+}
+
 @media (max-width: 520px) {
   .time-pill {
     display: none;
@@ -1248,7 +1267,8 @@ body.touch-mode .dash-odometer {
       </div>
       <div class="top-right">
         <div id="airtime-popup" class="stunt-popup" style="display: none;"></div>
-        <button id="btn-garage" class="hud-btn" title="Меню, гараж и топливо (Tab)">Меню [Tab]</button>
+        <button id="btn-fullscreen" class="hud-btn hud-icon-btn" title="Полноэкранный режим" aria-label="Полноэкранный режим">⛶ <span class="fs-label">Экран</span></button>
+        <button id="btn-garage" class="hud-btn" title="Меню, гараж и топливо (Tab)">Меню<span class="kb-only"> [Tab]</span></button>
       </div>
     </div>
 
@@ -1577,6 +1597,7 @@ body.touch-mode .dash-odometer {
                 <button id="btn-sound-toggle" class="ctrl-btn">Звук: ВКЛ</button>
                 <button id="btn-quality-toggle" class="ctrl-btn">Графика: Высокая</button>
                 <button id="btn-touch-toggle" class="ctrl-btn">Сенсор (Телефон): АВТО</button>
+                <button id="btn-fullscreen-menu" class="ctrl-btn">Полный экран: ВЫКЛ</button>
               </div>
             </div>
           </div>
@@ -11961,6 +11982,20 @@ body.touch-mode .dash-odometer {
         });
       }
 
+      const fsTopBtn = document.getElementById('btn-fullscreen');
+      if (fsTopBtn) {
+        fsTopBtn.addEventListener('click', () => {
+          if (this.callbacks.onToggleFullscreen) this.callbacks.onToggleFullscreen();
+        });
+      }
+
+      const fsMenuBtn = document.getElementById('btn-fullscreen-menu');
+      if (fsMenuBtn) {
+        fsMenuBtn.addEventListener('click', () => {
+          if (this.callbacks.onToggleFullscreen) this.callbacks.onToggleFullscreen();
+        });
+      }
+
       document.querySelectorAll('#map-buttons .pill-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (this.callbacks.onSetMapMode) {
@@ -12308,6 +12343,21 @@ body.touch-mode .dash-odometer {
       document.querySelectorAll('#time-buttons .pill-btn').forEach((el) => {
         el.classList.toggle('active', el.dataset.time === mode);
       });
+    }
+
+    syncFullscreenUI(isFs) {
+      const topBtn = document.getElementById('btn-fullscreen');
+      if (topBtn) {
+        topBtn.classList.toggle('active', !!isFs);
+        const lbl = topBtn.querySelector('.fs-label');
+        if (lbl) lbl.textContent = isFs ? 'Свернуть' : 'Экран';
+        topBtn.title = isFs ? 'Выйти из полноэкранного режима' : 'Полноэкранный режим';
+      }
+      const menuBtn = document.getElementById('btn-fullscreen-menu');
+      if (menuBtn) {
+        menuBtn.textContent = 'Полный экран: ' + (isFs ? 'ВКЛ' : 'ВЫКЛ');
+        menuBtn.classList.toggle('active', !!isFs);
+      }
     }
 
     setGarageVisible(visible) {
@@ -13084,6 +13134,7 @@ body.touch-mode .dash-odometer {
         return highQuality;
       },
       onCycleTouchMode: () => cycleTouchMode(),
+      onToggleFullscreen: () => toggleFullscreenAction(),
       onMenuVisibilityChange: (visible) => {
         if (visible) clearTouchInputs();
       },
@@ -13535,12 +13586,56 @@ body.touch-mode .dash-odometer {
       syncCombinedInput();
     });
 
-    window.addEventListener('resize', () => {
+    function handleViewportResize() {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
       updateTouchModeClass();
-    });
+    }
+
+    function isFullscreenActive() {
+      return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+    }
+
+    function toggleFullscreenAction() {
+      const el = document.documentElement;
+      const on = isFullscreenActive();
+      if (!on) {
+        const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+        if (!req) {
+          hud.showToast('На iPhone добавьте сайт на экран «Домой» через меню «Поделиться»');
+          return;
+        }
+        try {
+          const p = el.requestFullscreen
+            ? el.requestFullscreen({ navigationUI: 'hide' })
+            : req.call(el);
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              hud.showToast('Браузер не разрешил полноэкранный режим');
+            });
+          }
+        } catch (err) {
+          hud.showToast('Не удалось открыть полноэкранный режим');
+        }
+      } else {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+        if (exit) {
+          try {
+            const p = exit.call(document);
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (err) {}
+        }
+      }
+    }
+
+    const onFullscreenChanged = () => {
+      hud.syncFullscreenUI(isFullscreenActive());
+      handleViewportResize();
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChanged);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChanged);
+    window.addEventListener('resize', handleViewportResize);
 
     applyTimeOfDay('day');
     physics.teleport(0, 12, 0);
