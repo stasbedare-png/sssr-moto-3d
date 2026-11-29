@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>СССР МОТО — Открытый Мир 3D</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Верхняя панель информации -->
+    <div id="top-bar" class="hud-panel">
+      <div class="top-left">
+        <div class="brand-badge">СССР МОТО</div>
+        <div id="location-label" class="location-pill">Гаражный кооператив</div>
+        <div id="time-label" class="time-pill">День • 14:30</div>
+      </div>
+      <div class="top-center" id="race-banner" style="display: none;">
+        <span id="race-status">Точка 1 / 10</span>
+        <span id="race-timer">00:00.0</span>
+        <span id="race-best">Рекорд: —</span>
+      </div>
+      <div class="top-right">
+        <div id="airtime-popup" class="stunt-popup" style="display: none;"></div>
+        <button id="btn-garage" class="hud-btn" title="Меню, гараж и топливо (Tab)">Меню [Tab]</button>
+      </div>
+    </div>
+
+    <!-- Уведомления по центру сверху -->
+    <div id="toast-box" class="toast-box" aria-live="polite"></div>
+
+    <!-- Миникарта (левый нижний угол) -->
+    <div id="minimap-wrap" class="hud-panel">
+      <canvas id="minimap-canvas" width="190" height="190"></canvas>
+      <div class="minimap-legend">
+        <span id="coords-label">X: 0  Z: 0</span>
+        <span id="surface-label">Асфальт</span>
+      </div>
+    </div>
+
+    <!-- Панель приборов и 2Т-телеметрии (правый нижний угол) -->
+    <div id="dash-wrap" class="hud-panel">
+      <canvas id="speedo-canvas" width="230" height="210"></canvas>
+      <div class="dash-indicators">
+        <span id="ind-headlight" class="dash-ind" title="Фара (L)">ФАРА</span>
+        <span id="ind-gear" class="dash-ind active">N</span>
+        <span id="ind-bike-name" class="dash-bike">Иж Планета-5</span>
+      </div>
+      <div class="dash-mech">
+        <div class="mech-row">
+          <span>БАК</span>
+          <div class="mech-bar"><div id="hud-fuel-bar" class="mech-fill fuel-fill" style="width:100%"></div></div>
+          <strong id="hud-fuel-val">100%</strong>
+        </div>
+        <div class="mech-row" id="hud-cpg-row">
+          <span>ЦПГ</span>
+          <div class="mech-bar"><div id="hud-cpg-bar" class="mech-fill cpg-fill" style="width:100%"></div></div>
+          <strong id="hud-cpg-val">100%</strong>
+        </div>
+        <div class="mech-row" id="hud-dirt-row">
+          <span>ГРЯЗЬ</span>
+          <div class="mech-bar"><div id="hud-dirt-bar" class="mech-fill dirt-fill" style="width:0%"></div></div>
+          <strong id="hud-dirt-val">0%</strong>
+        </div>
+        <div class="mech-mix-row">
+          <span>СМЕСЬ</span>
+          <strong id="hud-mix-val" class="mix-ok">1:30 • Норма</strong>
+        </div>
+      </div>
+      <div class="dash-odometer">
+        <span>ПРОБЕГ</span>
+        <strong id="odo-value">0.0 км</strong>
+      </div>
+    </div>
+
+    <!-- Компактная подсказка управления -->
+    <div id="controls-strip" class="hud-panel">
+      <span><b>W/S</b> или <b>↑/↓</b> Газ / Тормоз</span>
+      <span><b>A/D</b> или <b>←/→</b> Руль</span>
+      <span><b>Пробел</b> Дрифт</span>
+      <span><b>Shift</b> Форсаж / Вилли</span>
+      <span><b>1–4</b> Мотоцикл</span>
+      <span><b>C</b> Камера</span>
+      <span><b>Q/E • Мышь</b> Голова (1-е лицо)</span>
+      <span><b>V</b> Курсор / Центр</span>
+      <span><b>L</b> Фара</span>
+      <span><b>K</b> Кикстартер</span>
+      <span><b>H</b> Сигнал</span>
+      <span><b>T</b> Время</span>
+      <span><b>F</b> Заезд</span>
+      <span><b>R</b> На дорогу</span>
+      <span><b>M</b> Полигон/Карта</span>
+      <span><b>Tab</b> Меню</span>
+    </div>
+
+    <!-- Игровое Меню / Гараж (слева, с живым 3D-предпросмотром справа) -->
+    <div id="garage-overlay" class="overlay">
+      <div class="garage-modal">
+        <div class="garage-header">
+          <div>
+            <div class="soviet-tag">ОТКРЫТЫЙ МИР 3D • ГАРАЖНОЕ МЕНЮ</div>
+            <h1>СССР МОТО</h1>
+          </div>
+          <div class="preview-hint">Крутите мотоцикл справа мышью</div>
+        </div>
+
+        <!-- Вкладки меню -->
+        <div class="menu-tabs" role="tablist">
+          <button class="menu-tab active" data-tab="bike">Мотоцикл</button>
+          <button class="menu-tab" data-tab="rider">Персонаж</button>
+          <button class="menu-tab" data-tab="fuel">Топливо/ЦПГ</button>
+          <button class="menu-tab" data-tab="world">Мир</button>
+          <button class="menu-tab" data-tab="online">Онлайн P2P</button>
+        </div>
+
+        <div class="menu-body">
+          <!-- Вкладка 1: Мотоцикл и окраска -->
+          <div class="tab-panel active" id="tab-bike">
+            <div class="garage-section-title">Модель мотоцикла</div>
+            <div id="bike-cards" class="bike-cards"></div>
+
+            <div class="editor-block">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">Окраска мотоцикла</span>
+                <button id="btn-reset-paint" class="mini-btn">Заводской цвет</button>
+              </div>
+              <div class="color-row">
+                <div id="bike-swatches" class="swatch-list"></div>
+                <label class="picker-wrap" title="Произвольный цвет">
+                  <span>Свой:</span>
+                  <input type="color" id="bike-color-picker" value="#d92218" />
+                </label>
+              </div>
+              <div class="editor-subrow">
+                <span class="sub-label">Рама и детали:</span>
+                <div id="frame-swatches" class="btn-row"></div>
+              </div>
+              <div class="editor-subrow" style="margin-top:8px;">
+                <span class="sub-label">Загрязнение (<strong id="menu-dirt-text">0%</strong>):</span>
+                <button id="btn-wash-bike" class="mini-btn">Помыть мотоцикл</button>
+              </div>
+              <div class="stat-bar" style="margin-top:4px;"><div id="menu-dirt-bar" class="stat-fill dirt-fill" style="width:0%"></div></div>
+            </div>
+
+            <div class="editor-block" id="ural-sidecar-block" style="display:none;">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">Боковая коляска (Урал М-67)</span>
+                <strong id="ural-sidecar-status" class="val-highlight">Установлена</strong>
+              </div>
+              <p class="field-hint">У «Урала» можно отцепить коляску и поехать в одиночном режиме — мотоцикл станет легче, быстрее и начнёт наклоняться в поворотах.</p>
+              <div class="btn-row" id="ural-sidecar-buttons">
+                <button class="pill-btn active" data-sidecar="on">С коляской</button>
+                <button class="pill-btn" data-sidecar="off">Одиночка (без коляски)</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Вкладка 2: Редактор персонажа -->
+          <div class="tab-panel" id="tab-rider">
+            <div class="editor-block">
+              <div class="garage-section-title">Внешность и головной убор</div>
+              <div class="editor-subrow" style="margin-bottom:8px;">
+                <span class="sub-label">Лицо:</span>
+                <div class="btn-row" id="facial-buttons">
+                  <button class="pill-btn active" data-facial="clean">Гладко</button>
+                  <button class="pill-btn" data-facial="mustache">Усы</button>
+                  <button class="pill-btn" data-facial="stubble">Щетина</button>
+                </div>
+              </div>
+              <div class="btn-row" id="headgear-buttons">
+                <button class="pill-btn active" data-headgear="helmet">Шлем с козырьком</button>
+                <button class="pill-btn" data-headgear="classic">Шлем-сфера</button>
+                <button class="pill-btn" data-headgear="ushanka">Шапка-ушанка</button>
+                <button class="pill-btn" data-headgear="cap">Кепка</button>
+              </div>
+              <div class="color-row" style="margin-top:8px;">
+                <div id="helmet-swatches" class="swatch-list"></div>
+                <label class="picker-wrap">
+                  <span>Свой:</span>
+                  <input type="color" id="helmet-color-picker" value="#e8e2d3" />
+                </label>
+              </div>
+              <div class="editor-subrow" style="margin-top:8px;">
+                <span class="sub-label">Очки:</span>
+                <div class="btn-row" id="goggles-buttons">
+                  <button class="pill-btn active" data-goggles="aviator">Авиаторы</button>
+                  <button class="pill-btn" data-goggles="dark">Тёмные</button>
+                  <button class="pill-btn" data-goggles="none">Без очков</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="garage-section-title">Куртка и шарф</div>
+              <div class="color-row">
+                <div id="jacket-swatches" class="swatch-list"></div>
+                <label class="picker-wrap">
+                  <span>Свой:</span>
+                  <input type="color" id="jacket-color-picker" value="#362a22" />
+                </label>
+              </div>
+              <div class="editor-subrow" style="margin-top:8px;">
+                <span class="sub-label">Шарф:</span>
+                <div class="btn-row" id="scarf-buttons">
+                  <button class="pill-btn active" data-scarf="none">Нет</button>
+                  <button class="pill-btn" data-scarf="#a82420">Красный</button>
+                  <button class="pill-btn" data-scarf="#c7b899">Бежевый</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="garage-section-title">Брюки и сапоги</div>
+              <div class="color-row">
+                <div id="pants-swatches" class="swatch-list"></div>
+                <label class="picker-wrap">
+                  <span>Свой:</span>
+                  <input type="color" id="pants-color-picker" value="#262e38" />
+                </label>
+              </div>
+              <div class="editor-subrow" style="margin-top:8px;">
+                <span class="sub-label">Сапоги и перчатки:</span>
+                <div class="btn-row" id="boots-buttons">
+                  <button class="pill-btn active" data-boots="#1e1a18">Чёрная кожа</button>
+                  <button class="pill-btn" data-boots="#4d2e1b">Коричневые</button>
+                  <button class="pill-btn" data-boots="#7a4b25">Рыжие</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Вкладка 3: Топливо, смесь 2Т и износ ЦПГ -->
+          <div class="tab-panel" id="tab-fuel">
+            <div class="editor-block">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">Топливный бак</span>
+                <strong id="menu-fuel-text" class="val-highlight">100%</strong>
+              </div>
+              <div class="stat-bar big-bar"><div id="menu-fuel-bar" class="stat-fill fuel-fill" style="width:100%"></div></div>
+              <button id="btn-refuel" class="ctrl-btn full-btn" style="margin-top:10px;">Залить полный бак с выбранной смесью</button>
+            </div>
+
+            <div class="editor-block" id="oil-mix-block">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">Разбавление 2Т масла (М-8В)</span>
+                <strong id="oil-ratio-readout" class="val-highlight">33 мл/л (1:30)</strong>
+              </div>
+              <p class="field-hint">Двухтактным моторам (Иж, Ява, Восход) требуется масло в бензине. Мало масла — клинит ЦПГ; много масла — валит густой дым.</p>
+              <input type="range" id="oil-slider" min="5" max="100" step="1" value="33" class="oil-slider" />
+              <div class="oil-scale-labels">
+                <span>5 мл (Сухая)</span>
+                <span>30 мл (Норма)</span>
+                <span>100 мл (Дым!)</span>
+              </div>
+              <div class="btn-row" id="oil-presets" style="margin-top:8px;">
+                <button class="pill-btn" data-oil="10">Сухая 1:100</button>
+                <button class="pill-btn active" data-oil="33">Норма 1:30</button>
+                <button class="pill-btn" data-oil="45">Обкатка 1:22</button>
+                <button class="pill-btn" data-oil="88">Перелив 1:11</button>
+              </div>
+              <div id="oil-verdict" class="verdict-box verdict-ok">Норма 2Т: оптимальная смазка, лёгкий сизый дым, ЦПГ защищена.</div>
+            </div>
+
+            <div class="editor-block" id="four-stroke-note" style="display:none;">
+              <div class="garage-section-title">Четырёхтактный двигатель</div>
+              <p class="field-hint">У «Урала М-67» оппозитный 4Т-мотор с раздельной системой смазки в картере — разбавлять бензин маслом не нужно, ЦПГ не изнашивается от смеси.</p>
+            </div>
+
+            <div class="editor-block" id="cpg-block">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">Состояние ЦПГ (поршневая)</span>
+                <strong id="menu-cpg-text" class="val-highlight">100%</strong>
+              </div>
+              <div class="stat-bar big-bar"><div id="menu-cpg-bar" class="stat-fill cpg-fill" style="width:100%"></div></div>
+              <p id="menu-cpg-desc" class="field-hint" style="margin-top:6px;">Компрессия в норме, поршневая работает чисто.</p>
+              <button id="btn-repair-cpg" class="ctrl-btn full-btn" style="margin-top:8px;">Капиталка ЦПГ (Восстановить 100%)</button>
+            </div>
+          </div>
+
+          <!-- Вкладка 4: Мир и настройки -->
+          <div class="tab-panel" id="tab-world">
+            <div class="editor-block">
+              <div class="garage-section-title">Карта</div>
+              <div class="btn-row" id="map-buttons">
+                <button class="pill-btn active" data-map="test">Тестовый полигон (Сетка)</button>
+                <button class="pill-btn" data-map="soviet">Советская карта</button>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="garage-section-title">Время суток</div>
+              <div class="btn-row" id="time-buttons">
+                <button class="pill-btn" data-time="morning">Утро</button>
+                <button class="pill-btn active" data-time="day">День</button>
+                <button class="pill-btn" data-time="sunset">Закат</button>
+                <button class="pill-btn" data-time="night">Ночь</button>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="garage-section-title">Быстрое перемещение по карте</div>
+              <div class="btn-row" id="teleport-test">
+                <button class="pill-btn" data-spawn="test_start">Старт (Полигон)</button>
+                <button class="pill-btn" data-spawn="test_bumps">Гребёнка</button>
+                <button class="pill-btn" data-spawn="test_ramps">Трамплины</button>
+                <button class="pill-btn" data-spawn="test_table">Стол и волны</button>
+                <button class="pill-btn" data-spawn="test_moguls">Кочки и приёмник</button>
+                <button class="pill-btn" data-spawn="test_mud">Грязь и мойка</button>
+              </div>
+              <div class="btn-row" id="teleport-buttons" style="display:none;">
+                <button class="pill-btn" data-spawn="garage">Гаражи</button>
+                <button class="pill-btn" data-spawn="village">Посёлок</button>
+                <button class="pill-btn" data-spawn="industrial">Промзона</button>
+                <button class="pill-btn" data-spawn="airfield">Аэродром</button>
+                <button class="pill-btn" data-spawn="lake">Озеро</button>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="garage-section-title">Игра и система</div>
+              <div class="btn-row">
+                <button id="btn-race-toggle" class="ctrl-btn">Заезд по точкам [F]</button>
+                <button id="btn-recover-road" class="ctrl-btn">На дорогу [R]</button>
+                <button id="btn-sound-toggle" class="ctrl-btn">Звук: ВКЛ</button>
+                <button id="btn-quality-toggle" class="ctrl-btn">Графика: Высокая</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Вкладка 5: Онлайн игра (Render WebSocket до 16 игроков + резервный P2P) -->
+          <div class="tab-panel" id="tab-online">
+            <div class="editor-block">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">Состояние сети (до 16 игроков)</span>
+                <strong id="online-status-badge" class="online-badge offline">Не подключено</strong>
+              </div>
+              <div class="online-field-row">
+                <label class="sub-label" for="online-name-input">Ваш ник:</label>
+                <input id="online-name-input" type="text" maxlength="18" value="Мотоциклист" class="online-input" />
+              </div>
+              <div id="online-peer-box" class="online-peer-box" style="display:none;">
+                <div class="editor-row-head" style="margin:0;">
+                  <strong id="online-room-players-title" class="online-peer-info">Игроки в комнате: 1 / 16</strong>
+                  <button id="btn-online-disconnect" class="mini-btn">Выйти</button>
+                </div>
+                <div id="online-peers-list" class="online-peers-list"></div>
+              </div>
+            </div>
+
+            <div class="editor-block">
+              <div class="editor-row-head">
+                <span class="garage-section-title" style="margin:0">1. Комнаты на сервере Render (до 16 чел.)</span>
+              </div>
+              <p class="field-hint">На сайте игры адрес подставляется сам. При запуске с локального файла вставьте сюда ссылку вашего сервиса Render (например, <code>https://sssr-moto.onrender.com</code>).</p>
+              <div class="online-field-row" style="margin-bottom:8px;">
+                <input id="online-server-url" type="text" placeholder="URL сервера Render (напр. https://sssr-moto.onrender.com)" class="online-input" />
+              </div>
+              <div class="online-field-row">
+                <button id="btn-ws-public" class="ctrl-btn">Общий мир (до 16)</button>
+                <button id="btn-room-create" class="ctrl-btn">Создать комнату</button>
+                <span id="online-room-pill" class="online-code-pill" style="display:none;">Код: <strong id="online-room-code">----</strong></span>
+                <button id="btn-room-copy" class="mini-btn" style="display:none;">Копировать</button>
+                <button id="btn-room-cancel" class="mini-btn" style="display:none;">Отмена</button>
+              </div>
+              <div class="online-field-row" style="margin-top:8px;">
+                <input id="online-join-code" type="text" maxlength="16" placeholder="Код приватной комнаты (напр. 4821)" class="online-input" />
+                <button id="btn-room-join" class="ctrl-btn">Войти по коду</button>
+              </div>
+            </div>
+
+            <details class="editor-block online-details">
+              <summary>2. Резервный P2P 1-на-1 без сервера (обмен кодами)</summary>
+              <p class="field-hint" style="margin-top:7px;">Для игры вдвоём без сервера Render: перешлите компактный код приглашения/ответа в чате.</p>
+              <div class="btn-row">
+                <button id="btn-manual-offer" class="ctrl-btn">1. Создать приглашение (Хост)</button>
+                <button id="btn-manual-accept" class="ctrl-btn">2. Принять приглашение (Гость)</button>
+                <button id="btn-manual-finish" class="ctrl-btn">3. Завершить вход (Хост)</button>
+              </div>
+              <div class="online-code-col" style="margin-top:8px;">
+                <div class="editor-row-head" style="margin-bottom:4px;">
+                  <span class="sub-label">Код для отправки другу:</span>
+                  <button id="btn-manual-copy" class="mini-btn">Копировать код</button>
+                </div>
+                <textarea id="online-manual-out" class="online-textarea" readonly placeholder="Здесь появится код приглашения или код ответа..."></textarea>
+              </div>
+              <div class="online-code-col" style="margin-top:6px;">
+                <div class="editor-row-head" style="margin-bottom:4px;">
+                  <span class="sub-label">Вставить код от друга:</span>
+                  <button id="btn-manual-clear" class="mini-btn">Очистить</button>
+                </div>
+                <textarea id="online-manual-in" class="online-textarea" placeholder="Вставьте приглашение хоста (Гость) или ответ гостя (Хост)..."></textarea>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="menu-footer">
+          <button id="btn-drive" class="primary-drive-btn">ЗАВЕСТИ И ПОЕХАТЬ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Сообщение об ошибке WebGL -->
+    <div id="webgl-error" class="overlay" style="display: none;">
+      <div class="garage-modal" style="max-width: 520px; text-align: center;">
+        <h2>Не удалось инициализировать 3D (WebGL)</h2>
+        <p id="webgl-error-text" class="subtitle"></p>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="vendor/three.min.js"></script>
+  <script defer src="js/textures.js"></script>
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/world.js"></script>
+  <script defer src="js/motorcycles.js"></script>
+  <script defer src="js/traffic.js"></script>
+  <script defer src="js/physics.js"></script>
+  <script defer src="js/multiplayer.js"></script>
+  <script defer src="js/hud.js"></script>
+  <script defer src="js/main.js"></script>
+</body>
+</html>

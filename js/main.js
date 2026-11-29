@@ -1,0 +1,1045 @@
+(function () {
+  window.SovietMoto = window.SovietMoto || {};
+
+  const TIME_PRESETS = {
+    morning: {
+      label: 'Утро • 07:15',
+      sky: 0xd9a77e,
+      fog: 0xd8b18c,
+      sunColor: 0xffcfa0,
+      sunIntensity: 1.45,
+      hemiSky: 0xffd9b5,
+      hemiGround: 0x3b4432,
+      hemiIntensity: 0.72,
+      sunPos: [140, 62, -110],
+      isNight: false
+    },
+    day: {
+      label: 'День • 14:30',
+      sky: 0x82b8d9,
+      fog: 0x99c4dc,
+      sunColor: 0xfff5e0,
+      sunIntensity: 1.7,
+      hemiSky: 0xaad4f5,
+      hemiGround: 0x455436,
+      hemiIntensity: 0.78,
+      sunPos: [95, 165, 70],
+      isNight: false
+    },
+    sunset: {
+      label: 'Закат • 20:10',
+      sky: 0xc26e53,
+      fog: 0xb66c58,
+      sunColor: 0xff8b4a,
+      sunIntensity: 1.3,
+      hemiSky: 0xe38d6d,
+      hemiGround: 0x2f2826,
+      hemiIntensity: 0.62,
+      sunPos: [-160, 38, 90],
+      isNight: false
+    },
+    night: {
+      label: 'Ночь • 23:45',
+      sky: 0x0c1322,
+      fog: 0x101829,
+      sunColor: 0x6b84b8,
+      sunIntensity: 0.36,
+      hemiSky: 0x243454,
+      hemiGround: 0x111518,
+      hemiIntensity: 0.38,
+      sunPos: [-80, 120, -60],
+      isNight: true
+    }
+  };
+
+  const TIME_ORDER = ['morning', 'day', 'sunset', 'night'];
+  const CAMERA_MODES = [
+    'Дальняя камера',
+    'Ближняя камера',
+    'Вид от 1-го лица (Мышь / Q,E — головой, V — курсор)',
+    'Осмотр 3/4'
+  ];
+
+  function showWebGLError(msg) {
+    const el = document.getElementById('webgl-error');
+    const txt = document.getElementById('webgl-error-text');
+    if (el && txt) {
+      txt.textContent = msg;
+      el.style.display = 'flex';
+    }
+  }
+
+  function boot() {
+    if (typeof THREE === 'undefined') {
+      showWebGLError('Библиотека Three.js не загружена (vendor/three.min.js).');
+      return;
+    }
+
+    const canvas = document.getElementById('game-canvas');
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    } catch (err) {
+      showWebGLError('Ваш браузер не поддерживает WebGL: ' + err.message);
+      return;
+    }
+
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(TIME_PRESETS.day.sky);
+    scene.fog = new THREE.FogExp2(TIME_PRESETS.day.fog, 0.0018);
+
+    function buildEnvMap(skyHex, horizonHex, groundHex) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const skySphere = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          uniforms: {
+            uSky: { value: new THREE.Color(skyHex) },
+            uHorizon: { value: new THREE.Color(horizonHex) },
+            uGround: { value: new THREE.Color(groundHex) }
+          },
+          vertexShader: 'varying vec3 vPos; void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: `
+            varying vec3 vPos;
+            uniform vec3 uSky;
+            uniform vec3 uHorizon;
+            uniform vec3 uGround;
+            void main() {
+              float h = normalize(vPos).y;
+              vec3 col = h >= 0.0
+                ? mix(uHorizon, uSky, pow(h, 0.55))
+                : mix(uHorizon * 0.65, uGround, pow(-h, 0.5));
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `
+        })
+      );
+      envScene.add(skySphere);
+      const tex = pmrem.fromScene(envScene, 0.03).texture;
+      pmrem.dispose();
+      return tex;
+    }
+
+    const envDay = buildEnvMap(0x9bd0ff, 0xf2f6fa, 0x4f5a44);
+    const envNight = buildEnvMap(0x1b2b48, 0x2c3c5a, 0x101418);
+    scene.environment = envDay;
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.05, 1200);
+
+    const hemiLight = new THREE.HemisphereLight(0xaad4f5, 0x455436, 0.78);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff5e0, 1.7);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 380;
+    const d = 95;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const textures = window.SovietMoto.createTextures(renderer);
+    const world = window.SovietMoto.createWorld(scene, textures, 'test');
+    const audio = new window.SovietMoto.MotoAudio();
+    const particles = new window.SovietMoto.ParticleSystem(scene);
+    const traffic = new window.SovietMoto.createTraffic(scene, world);
+    traffic.setEnabled(world.getMapMode() === 'soviet');
+    const physics = new window.SovietMoto.MotoPhysics(world, audio, particles);
+    const multiplayer = new window.SovietMoto.MotoMultiplayer(scene, world, textures, audio, particles);
+
+    // Звёздное небо
+    const starPositions = [];
+    for (let i = 0; i < 650; i++) {
+      const th = Math.random() * Math.PI * 2;
+      const ph = Math.random() * Math.PI * 0.42;
+      const rr = 650;
+      starPositions.push(
+        rr * Math.cos(th) * Math.cos(ph),
+        rr * Math.sin(ph) + 20,
+        rr * Math.sin(th) * Math.cos(ph)
+      );
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xfff6dc, size: 1.6, transparent: true, opacity: 0 });
+    const stars = new THREE.Points(starGeo, starMat);
+    scene.add(stars);
+
+    // Маркер чекпоинта для гонки
+    const cpGroup = new THREE.Group();
+    const cpRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.2, 0.28, 10, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffb830 })
+    );
+    cpRing.position.y = 4.2;
+    const cpBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.6, 3.6, 26, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd24a,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    cpBeam.position.y = 13;
+    cpGroup.add(cpRing, cpBeam);
+    cpGroup.visible = false;
+    scene.add(cpGroup);
+
+    // Конфигурация кастомизации мотоциклов и персонажа
+    const bikeColors = {};
+    const bikeRigs = {};
+    window.SovietMoto.BIKE_SPECS.forEach((spec) => {
+      const rig = window.SovietMoto.buildBikeMesh(spec, textures);
+      rig.root.visible = false;
+      scene.add(rig.root);
+      bikeRigs[spec.id] = rig;
+      bikeColors[spec.id] = {
+        bikeHex: spec.color,
+        frameHex: '#' + spec.frameColor.toString(16).padStart(6, '0')
+      };
+    });
+
+    const riderConfig = {
+      facialHair: 'clean',
+      headgear: 'helmet',
+      helmetColor: '#e8e2d3',
+      goggles: 'aviator',
+      jacketColor: '#362a22',
+      scarf: 'none',
+      pantsColor: '#262e38',
+      bootsColor: '#1e1a18'
+    };
+
+    let currentBikeId = 'izh';
+    let bikeRig = bikeRigs[currentBikeId];
+    bikeRig.root.visible = true;
+    physics.setBikeSpec(bikeRig.spec);
+
+    let timeMode = 'day';
+    let headlightOn = true;
+    let cameraMode = 0;
+    let highQuality = true;
+
+    const raceState = {
+      active: false,
+      index: 0,
+      total: world.raceCheckpoints.length,
+      elapsed: 0,
+      best: null,
+      target: world.raceCheckpoints[0]
+    };
+
+    let hud;
+
+    function buildLocalIdentity() {
+      const c = bikeColors[currentBikeId];
+      return {
+        mapMode: world.getMapMode ? world.getMapMode() : 'test',
+        bikeId: currentBikeId,
+        bikeHex: c.bikeHex,
+        frameHex: c.frameHex,
+        riderConfig,
+        uralHasSidecar: physics.uralHasSidecar
+      };
+    }
+
+    function pushLocalOnlineState() {
+      if (multiplayer) {
+        multiplayer.sendHello(buildLocalIdentity());
+      }
+    }
+
+    function applyCurrentAppearance() {
+      const c = bikeColors[currentBikeId];
+      bikeRig.applyAppearance(c.bikeHex, c.frameHex, riderConfig);
+      pushLocalOnlineState();
+    }
+
+    function applyTimeOfDay(mode) {
+      timeMode = mode;
+      const p = TIME_PRESETS[mode];
+      scene.background.setHex(p.sky);
+      scene.fog.color.setHex(p.fog);
+      const isTest = world.getMapMode && world.getMapMode() === 'test';
+      scene.fog.density = p.isNight ? (isTest ? 0.0014 : 0.0022) : (isTest ? 0.00075 : 0.0014);
+      sunLight.color.setHex(p.sunColor);
+      sunLight.intensity = p.sunIntensity;
+      hemiLight.color.setHex(p.hemiSky);
+      hemiLight.groundColor.setHex(p.hemiGround);
+      hemiLight.intensity = p.hemiIntensity;
+      starMat.opacity = p.isNight ? 0.85 : 0;
+      scene.environment = p.isNight ? envNight : envDay;
+
+      world.nightLights.forEach((l) => {
+        l.intensity = p.isNight ? 2.4 : 0;
+      });
+      world.emissiveMats.forEach((m) => {
+        m.emissiveIntensity = p.isNight ? 0.95 : 0.04;
+      });
+    }
+
+    function switchMapMode(nextMode) {
+      const m = world.setMapMode(nextMode);
+      traffic.setEnabled(m === 'soviet');
+      raceState.active = false;
+      raceState.total = world.raceCheckpoints.length;
+      raceState.target = world.raceCheckpoints[0];
+      cpGroup.visible = false;
+      applyTimeOfDay(timeMode);
+      if (m === 'test') {
+        physics.teleport(0, 12, 0);
+        hud.showToast('Карта: Тестовый полигон (Сетка)');
+      } else {
+        physics.teleport(0, 8, 0);
+        hud.showToast('Карта: Советский открытый мир');
+      }
+      hud.setActiveMapUI(m);
+      pushLocalOnlineState();
+    }
+
+    function switchBike(bikeId) {
+      if (!bikeRigs[bikeId]) return;
+      bikeRig.root.visible = false;
+      currentBikeId = bikeId;
+      bikeRig = bikeRigs[bikeId];
+      bikeRig.root.visible = true;
+      physics.setBikeSpec(bikeRig.spec);
+      if (bikeRig.setSidecarEnabled) bikeRig.setSidecarEnabled(physics.isSidecarActive());
+      const bst = physics.getBikeState(bikeId);
+      if (bikeRig.setDirtLevel) bikeRig.setDirtLevel(bst.dirt || 0);
+      applyCurrentAppearance();
+      hud.selectBikeCard(bikeId);
+      const c = bikeColors[bikeId];
+      hud.syncCustomizationUI(bikeId, c.bikeHex, c.frameHex, riderConfig, bst, bikeRig.spec.twoStroke, physics.uralHasSidecar);
+      pushLocalOnlineState();
+      hud.showToast('Мотоцикл: ' + bikeRig.spec.name);
+    }
+
+    function toggleRace() {
+      raceState.active = !raceState.active;
+      if (raceState.active) {
+        raceState.index = 0;
+        raceState.elapsed = 0;
+        raceState.total = world.raceCheckpoints.length;
+        raceState.target = world.raceCheckpoints[0];
+        cpGroup.position.set(raceState.target.x, raceState.target.y, raceState.target.z);
+        cpGroup.visible = true;
+        hud.showToast('Заезд начат! Следуйте к жёлтому маяку');
+      } else {
+        cpGroup.visible = false;
+        hud.showToast('Заезд отменён');
+      }
+    }
+
+    hud = new window.SovietMoto.MotoHUD(world, {
+      onSelectBike: (id) => switchBike(id),
+      onBikeColorChange: (hex) => {
+        bikeColors[currentBikeId].bikeHex = hex;
+        applyCurrentAppearance();
+      },
+      onFrameColorChange: (hex) => {
+        bikeColors[currentBikeId].frameHex = hex;
+        applyCurrentAppearance();
+      },
+      onResetBikeColor: () => {
+        const spec = bikeRig.spec;
+        bikeColors[currentBikeId].bikeHex = spec.color;
+        bikeColors[currentBikeId].frameHex = '#' + spec.frameColor.toString(16).padStart(6, '0');
+        applyCurrentAppearance();
+        return bikeColors[currentBikeId];
+      },
+      onRiderChange: (patch) => {
+        Object.assign(riderConfig, patch);
+        applyCurrentAppearance();
+      },
+      onOilChange: (ml) => {
+        physics.setOilMixture(ml);
+      },
+      onRefuel: (ml) => {
+        physics.refuelCurrentBike(ml);
+        hud.showToast('Бак заправлен (' + (bikeRig.spec.twoStroke ? `смесь ${ml} мл/л` : 'АИ-76') + ')');
+      },
+      onRepairCpg: () => {
+        physics.repairCpg();
+        hud.showToast('ЦПГ перебрана: ресурс 100%!');
+      },
+      onWashBike: () => {
+        physics.washCurrentBike();
+        if (bikeRig.setDirtLevel) bikeRig.setDirtLevel(0);
+        hud.syncCustomizationUI(
+          currentBikeId,
+          bikeColors[currentBikeId].bikeHex,
+          bikeColors[currentBikeId].frameHex,
+          riderConfig,
+          physics.getBikeState(currentBikeId),
+          bikeRig.spec.twoStroke,
+          physics.uralHasSidecar
+        );
+        hud.showToast('Мотоцикл отмыт до блеска!');
+      },
+      onToggleUralSidecar: (enabled) => {
+        physics.setUralSidecar(enabled);
+        if (bikeRig.setSidecarEnabled) bikeRig.setSidecarEnabled(physics.isSidecarActive());
+        hud.syncCustomizationUI(
+          currentBikeId,
+          bikeColors[currentBikeId].bikeHex,
+          bikeColors[currentBikeId].frameHex,
+          riderConfig,
+          physics.getBikeState(currentBikeId),
+          bikeRig.spec.twoStroke,
+          physics.uralHasSidecar
+        );
+        hud.showToast(enabled ? 'Коляска Урала установлена' : 'Коляска снята: Урал-одиночка');
+        pushLocalOnlineState();
+      },
+      onOnlineNameChange: (name) => {
+        multiplayer.setLocalName(name);
+        pushLocalOnlineState();
+      },
+      onOnlineGetDefaultServerUrl: () => multiplayer.getDefaultServerUrl(),
+      onOnlineJoinWs: (serverUrl, roomCode, create) => {
+        pushLocalOnlineState();
+        multiplayer.connectWsRoom({ serverUrl, roomCode, create });
+      },
+      onOnlineManualOffer: async () => {
+        pushLocalOnlineState();
+        return multiplayer.createManualInvite();
+      },
+      onOnlineManualAccept: async (token) => {
+        pushLocalOnlineState();
+        return multiplayer.acceptManualInvite(token);
+      },
+      onOnlineManualFinish: async (token) => {
+        pushLocalOnlineState();
+        await multiplayer.completeManualHandshake(token);
+      },
+      onOnlineDisconnect: () => {
+        multiplayer.disconnect(false);
+        hud.showToast('Отключено от сетевой игры');
+      },
+      onOnlineTeleportFriend: (pid) => {
+        let targetPeer = null;
+        if (pid !== undefined && multiplayer.peers.has(pid)) {
+          targetPeer = multiplayer.peers.get(pid);
+        } else {
+          for (const p of multiplayer.peers.values()) {
+            if (p.hasState) { targetPeer = p; break; }
+          }
+        }
+        if (!multiplayer.isConnected() || !targetPeer || !targetPeer.hasState) {
+          hud.showToast('Сначала дождитесь данных от игрока');
+          return;
+        }
+        if (world.getMapMode() !== targetPeer.mapMode) {
+          switchMapMode(targetPeer.mapMode);
+        }
+        const rt = targetPeer.cur;
+        const ry = rt.yaw || 0;
+        const sx = rt.x + Math.cos(ry) * 2.2;
+        const sz = rt.z - Math.sin(ry) * 2.2;
+        physics.teleport(sx, sz, ry);
+        hud.showToast(`Перемещение к игроку ${targetPeer.name}`);
+      },
+      onDriveStart: () => {
+        audio.init();
+        if (!physics.engineStarted) {
+          physics.triggerKickstart();
+        }
+      },
+      onToggleRace: () => toggleRace(),
+      onRecoverRoad: () => {
+        physics.recoverToRoad();
+        hud.showToast('Возврат на дорогу');
+      },
+      onToggleSound: () => {
+        audio.init();
+        audio.setEnabled(!audio.enabled);
+        return audio.enabled;
+      },
+      onToggleQuality: () => {
+        highQuality = !highQuality;
+        renderer.shadowMap.enabled = highQuality;
+        renderer.setPixelRatio(highQuality ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+        return highQuality;
+      },
+      onSetMapMode: (mode) => switchMapMode(mode),
+      onSetTime: (mode) => applyTimeOfDay(mode),
+      onTeleport: (spawnId) => {
+        const spawns = {
+          test_start: [0, 12, 0],
+          test_bumps: [-15, -4, 0],
+          test_ramps: [0, -18, 0],
+          test_table: [-32, -4, 0],
+          test_moguls: [15, -4, 0],
+          test_mud: [50, -4, 0],
+          garage: [0, 8, 0],
+          village: [0, -180, 0],
+          industrial: [315, -210, 0.3],
+          airfield: [-110, 287, Math.PI / 2],
+          lake: [95, 185, -0.6]
+        };
+        if (spawnId.startsWith('test_') && world.getMapMode() !== 'test') {
+          switchMapMode('test');
+        } else if (!spawnId.startsWith('test_') && world.getMapMode() !== 'soviet') {
+          switchMapMode('soviet');
+        }
+        const s = spawns[spawnId] || (world.getMapMode() === 'test' ? spawns.test_start : spawns.garage);
+        physics.teleport(s[0], s[1], s[2]);
+        hud.showToast('Перемещение выполнено');
+      }
+    });
+
+    physics.onStunt = (airTime) => hud.showStunt(airTime);
+    physics.onSeize = () => hud.showToast('КЛИН ЦПГ! Нехватка масла! Переберите поршневую в Меню [Tab] или у гаражей');
+    physics.onEmptyFuel = () => hud.showToast('КОНЧИЛСЯ БЕНЗИН! Заправьтесь в Меню [Tab] или на АЗС №76');
+    physics.onKickFail = (attempt, needed, cpgHealth) => {
+      hud.showToast(`Износ ЦПГ (${Math.round(cpgHealth)}%): не схватил (${attempt}/${needed}) — дёрните ещё!`);
+    };
+
+    multiplayer.onStatusChange = (snap) => hud.updateOnlineUI(snap);
+    multiplayer.onToast = (txt) => hud.showToast(txt);
+    multiplayer.onPeerConnected = (roomCode, count) => {
+      pushLocalOnlineState();
+      if (roomCode && roomCode !== 'P2P') {
+        const label = roomCode === 'main' ? 'Общий мир' : `комната ${roomCode}`;
+        hud.showToast(`В сети: ${label} (${count}/16 игроков)`);
+      } else {
+        hud.showToast('Соединение P2P установлено!');
+      }
+    };
+    multiplayer.onPeerDisconnected = () => {
+      hud.showToast('Вы вышли из сетевой игры');
+    };
+    hud.updateOnlineUI(multiplayer.getStatusSnapshot());
+    pushLocalOnlineState();
+
+    // Свободный осмотр мышью вокруг мотоцикла и вращение головой от 1-го лица
+    let dragOrbitActive = false;
+    let dragLastX = 0;
+    let dragLastY = 0;
+    let orbitYawOffset = 0;
+    let orbitPitchOffset = 0;
+    let orbitZoomOffset = 0;
+    let headYawTarget = 0;
+    let headPitchTarget = 0;
+    let headYaw = 0;
+    let headPitch = 0;
+
+    function resetHeadLook() {
+      headYawTarget = 0;
+      headPitchTarget = 0;
+    }
+
+    function releasePointerLock() {
+      try {
+        if (document.pointerLockElement === canvas && document.exitPointerLock) {
+          document.exitPointerLock();
+        }
+      } catch (err) {
+        // Игнорируем ограничения sandbox/headless
+      }
+    }
+
+    function toggleFirstPersonPointerLock() {
+      if (cameraMode !== 2 || hud.isGarageVisible()) return;
+      try {
+        if (document.pointerLockElement === canvas) {
+          releasePointerLock();
+          hud.showToast('Курсор освобождён');
+        } else if (canvas.requestPointerLock) {
+          const res = canvas.requestPointerLock();
+          if (res && typeof res.catch === 'function') res.catch(() => {});
+          hud.showToast('Свободный взгляд мышью (Esc / V — выход)');
+        }
+      } catch (err) {
+        // Игнорируем ограничения sandbox/headless
+      }
+    }
+
+    canvas.addEventListener('contextmenu', (e) => {
+      if (cameraMode === 2 && !hud.isGarageVisible()) e.preventDefault();
+    });
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0 || (e.button === 2 && cameraMode === 2 && !hud.isGarageVisible())) {
+        dragOrbitActive = true;
+        dragLastX = e.clientX;
+        dragLastY = e.clientY;
+      }
+    });
+    canvas.addEventListener('dblclick', () => {
+      if (cameraMode === 2 && !hud.isGarageVisible()) {
+        toggleFirstPersonPointerLock();
+      }
+    });
+    canvas.addEventListener('wheel', (e) => {
+      if (!hud.isGarageVisible()) return;
+      orbitZoomOffset = Math.max(-0.9, Math.min(1.4, orbitZoomOffset + Math.sign(e.deltaY) * 0.16));
+    }, { passive: true });
+    window.addEventListener('mousemove', (e) => {
+      const lockedFp = (document.pointerLockElement === canvas && cameraMode === 2 && !hud.isGarageVisible());
+      if (!dragOrbitActive && !lockedFp) return;
+
+      const dx = lockedFp ? (e.movementX || 0) : (e.clientX - dragLastX);
+      const dy = lockedFp ? (e.movementY || 0) : (e.clientY - dragLastY);
+      dragLastX = e.clientX;
+      dragLastY = e.clientY;
+
+      if (cameraMode === 2 && !hud.isGarageVisible()) {
+        headYawTarget = Math.max(-2.35, Math.min(2.35, headYawTarget - dx * 0.0065));
+        headPitchTarget = Math.max(-0.72, Math.min(0.68, headPitchTarget - dy * 0.0055));
+      } else {
+        orbitYawOffset -= dx * 0.008;
+        orbitPitchOffset = Math.max(-0.3, Math.min(0.65, orbitPitchOffset + dy * 0.005));
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      dragOrbitActive = false;
+    });
+
+    const input = {
+      up: false, down: false, left: false, right: false, space: false, shift: false,
+      lookLeft: false, lookRight: false
+    };
+
+    window.addEventListener('keydown', (e) => {
+      const code = e.code;
+      const tgt = e.target;
+      const typingInField = tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA');
+      if (typingInField) {
+        if (code === 'Escape') {
+          tgt.blur();
+          hud.toggleGarage();
+        }
+        return;
+      }
+
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(code)) {
+        e.preventDefault();
+      }
+
+      if (code === 'Tab' || code === 'Escape') {
+        releasePointerLock();
+        hud.toggleGarage();
+        return;
+      }
+
+      if (hud.isGarageVisible() && code === 'Enter') {
+        hud.setGarageVisible(false);
+        audio.init();
+        if (!physics.engineStarted) {
+          physics.triggerKickstart();
+        }
+        return;
+      }
+
+      if (code === 'KeyW' || code === 'ArrowUp') { input.up = true; audio.init(); }
+      if (code === 'KeyS' || code === 'ArrowDown') { input.down = true; audio.init(); }
+      if (code === 'KeyA' || code === 'ArrowLeft') input.left = true;
+      if (code === 'KeyD' || code === 'ArrowRight') input.right = true;
+      if (code === 'KeyQ') input.lookLeft = true;
+      if (code === 'KeyE') input.lookRight = true;
+      if (code === 'Space') input.space = true;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') input.shift = true;
+
+      if (!e.repeat) {
+        if (code === 'Digit1') switchBike('izh');
+        if (code === 'Digit2') switchBike('ural');
+        if (code === 'Digit3') switchBike('jawa');
+        if (code === 'Digit4') switchBike('voskhod');
+        if (code === 'KeyC') {
+          cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
+          orbitYawOffset = 0;
+          orbitPitchOffset = 0;
+          resetHeadLook();
+          if (cameraMode !== 2) releasePointerLock();
+          hud.showToast(CAMERA_MODES[cameraMode]);
+        }
+        if (code === 'KeyV' && cameraMode === 2 && !hud.isGarageVisible()) {
+          if (document.pointerLockElement === canvas) {
+            releasePointerLock();
+            resetHeadLook();
+          } else if (Math.abs(headYawTarget) > 0.04 || Math.abs(headPitchTarget) > 0.04) {
+            resetHeadLook();
+            hud.showToast('Взгляд по центру');
+          } else {
+            toggleFirstPersonPointerLock();
+          }
+        }
+        if (code === 'KeyL') {
+          headlightOn = !headlightOn;
+          hud.showToast(headlightOn ? 'Фара включена' : 'Фара выключена');
+        }
+        if (code === 'KeyH') {
+          audio.playHorn();
+          multiplayer.sendHorn();
+        }
+        if (code === 'KeyT') {
+          const nextIdx = (TIME_ORDER.indexOf(timeMode) + 1) % TIME_ORDER.length;
+          const nextMode = TIME_ORDER[nextIdx];
+          applyTimeOfDay(nextMode);
+          hud.setActiveTimeButton(nextMode);
+          hud.showToast(TIME_PRESETS[nextMode].label);
+        }
+        if (code === 'KeyR') {
+          physics.recoverToRoad();
+          hud.showToast('Возврат на дорогу');
+        }
+        if (code === 'KeyF') {
+          toggleRace();
+        }
+        if (code === 'KeyM') {
+          switchMapMode(world.getMapMode() === 'test' ? 'soviet' : 'test');
+        }
+        if (code === 'KeyK') {
+          audio.init();
+          if (physics.engineStarted) {
+            if (Math.abs(physics.speed) < 2.2) {
+              physics.toggleEngine();
+              hud.showToast('Двигатель заглушён ([K] или [W] — кикстартер)');
+            } else {
+              hud.showToast('Остановитесь, чтобы заглушить двигатель');
+            }
+          } else if (physics.triggerKickstart()) {
+            hud.showToast('Заводим кикстартером!');
+          }
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const code = e.code;
+      if (code === 'KeyW' || code === 'ArrowUp') input.up = false;
+      if (code === 'KeyS' || code === 'ArrowDown') input.down = false;
+      if (code === 'KeyA' || code === 'ArrowLeft') input.left = false;
+      if (code === 'KeyD' || code === 'ArrowRight') input.right = false;
+      if (code === 'KeyQ') input.lookLeft = false;
+      if (code === 'KeyE') input.lookRight = false;
+      if (code === 'Space') input.space = false;
+      if (code === 'ShiftLeft' || code === 'ShiftRight') input.shift = false;
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    applyTimeOfDay('day');
+    physics.teleport(0, 12, 0);
+    applyCurrentAppearance();
+    hud.setActiveMapUI('test');
+    hud.syncCustomizationUI(
+      currentBikeId,
+      bikeColors[currentBikeId].bikeHex,
+      bikeColors[currentBikeId].frameHex,
+      riderConfig,
+      physics.getBikeState(currentBikeId),
+      bikeRig.spec.twoStroke,
+      physics.uralHasSidecar
+    );
+
+    const camPos = new THREE.Vector3(-2.6, 1.7, 9.0);
+    const camLook = new THREE.Vector3(0, 0.9, 12);
+    let lastTime = performance.now();
+    let azsToastCooldown = 0;
+    let garageServiceCooldown = 0;
+    let menuSpinTime = 0;
+
+    window.SovietMoto.state = {
+      physics,
+      world,
+      multiplayer,
+      switchBike,
+      switchMapMode,
+      applyTimeOfDay,
+      getCameraMode: () => cameraMode
+    };
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const tmpCamDir = new THREE.Vector3();
+    const tmpCamRight = new THREE.Vector3();
+    const tmpFpEye = new THREE.Vector3();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const isNight = TIME_PRESETS[timeMode].isNight;
+      const inMenu = hud.isGarageVisible();
+      const curMapMode = world.getMapMode ? world.getMapMode() : 'test';
+      traffic.update(dt, isNight, physics.pos);
+
+      if (!inMenu) {
+        const remoteCols = multiplayer.getRemoteColliders(curMapMode);
+        physics.update(dt, input, bikeRig, traffic.getObstacles(), remoteCols);
+      } else {
+        menuSpinTime += dt;
+        const hasSc = physics.isSidecarActive();
+        const standLean = hasSc ? 0 : 0.068;
+        bikeRig.root.position.set(physics.pos.x, physics.pos.y, physics.pos.z);
+        bikeRig.root.rotation.y = physics.yaw;
+        bikeRig.chassis.position.y = 0;
+        bikeRig.chassis.rotation.set(0, 0, standLean, 'YXZ');
+        bikeRig.forkGroup.rotation.y = 0;
+        if (bikeRig.updateSuspension) {
+          bikeRig.updateSuspension(0, 0);
+        }
+        if (bikeRig.setSidecarEnabled) {
+          bikeRig.setSidecarEnabled(hasSc);
+        }
+        if (bikeRig.setDirtLevel) {
+          bikeRig.setDirtLevel(physics.getBikeState().dirt || 0);
+        }
+        if (bikeRig.updateThrottle) {
+          bikeRig.updateThrottle(0);
+        }
+        if (bikeRig.updateShiftControls) {
+          bikeRig.updateShiftControls(0, 0, 0);
+        }
+        if (bikeRig.updateKickstarter) {
+          bikeRig.updateKickstarter(0);
+        }
+        if (bikeRig.updateRiderPose) {
+          bikeRig.updateRiderPose(0, standLean, 0, dt, true, {
+            standBlend: 1,
+            footGroundDeltaY: 0.30 * Math.sin(standLean),
+            walkPhase: 0,
+            shiftProgress: 0,
+            shiftDir: 0,
+            kickProgress: 0,
+            pitchAngle: 0
+          });
+        }
+        if (bikeRig.updateMudflaps) {
+          bikeRig.updateMudflaps(0, dt, world.getMapMode() === 'test' ? 'test_grid' : 'asphalt', 0);
+        }
+        audio.update(0.12, 0, 0, 'asphalt', false, false, { stalled: true });
+      }
+
+      if (bikeRig.updateInstruments) {
+        const curKmh = inMenu ? 0 : Math.abs(physics.speed) * 3.6;
+        bikeRig.updateInstruments(curKmh, physics.rpmNorm, physics.gear, headlightOn, isNight, !inMenu && physics.engineRunning);
+      }
+
+      particles.update(dt);
+
+      bikeRig.headlightSpot.intensity = headlightOn ? (isNight ? 4.8 : 1.6) : 0;
+      bikeRig.headlightLensMat.emissiveIntensity = headlightOn ? 1.5 : 0.1;
+
+      const sp = TIME_PRESETS[timeMode].sunPos;
+      sunLight.position.set(physics.pos.x + sp[0], physics.pos.y + sp[1], physics.pos.z + sp[2]);
+      sunLight.target.position.copy(physics.pos);
+
+      const isSovietMap = (world.getMapMode && world.getMapMode() === 'soviet');
+
+      // Заправка на АЗС №76 (только на Советской карте)
+      if (azsToastCooldown > 0) azsToastCooldown -= dt;
+      if (isSovietMap && !inMenu && azsToastCooldown <= 0 && Math.hypot(physics.pos.x + 42, physics.pos.z + 135) < 7.5) {
+        const st = physics.getBikeState();
+        if (st.fuel < 98) {
+          physics.refuelCurrentBike();
+          hud.showToast('АЗС-76: Залит полный бак с вашей смесью!');
+        } else {
+          hud.showToast('АЗС-76: Бак полный, счастливого пути!');
+        }
+        azsToastCooldown = 12;
+      }
+
+      // Обслуживание и ремонт ЦПГ у Гаражного кооператива (только на Советской карте)
+      if (garageServiceCooldown > 0) garageServiceCooldown -= dt;
+      if (isSovietMap && !inMenu && garageServiceCooldown <= 0 &&
+          physics.pos.x > -24 && physics.pos.x < -5.8 &&
+          physics.pos.z > -16 && physics.pos.z < 28) {
+        const st = physics.getBikeState();
+        if (st.cpgHealth < 98 || st.fuel < 95) {
+          physics.repairCpg();
+          physics.refuelCurrentBike();
+          hud.showToast('ГСК «Сигнал»: ЦПГ восстановлена и бак заправлен!');
+          garageServiceCooldown = 10;
+        }
+      }
+
+      if (raceState.active) {
+        if (!inMenu) raceState.elapsed += dt;
+        cpRing.rotation.y += dt * 1.8;
+        const cp = raceState.target;
+        if (Math.hypot(physics.pos.x - cp.x, physics.pos.z - cp.z) < 7.5) {
+          audio.playCheckpoint();
+          raceState.index++;
+          if (raceState.index >= raceState.total) {
+            const finishTime = raceState.elapsed;
+            if (!raceState.best || finishTime < raceState.best) {
+              raceState.best = finishTime;
+              hud.showToast(`ФИНИШ! Новый рекорд: ${finishTime.toFixed(1)} с!`);
+            } else {
+              hud.showToast(`ФИНИШ! Время: ${finishTime.toFixed(1)} с`);
+            }
+            raceState.active = false;
+            cpGroup.visible = false;
+          } else {
+            raceState.target = world.raceCheckpoints[raceState.index];
+            cpGroup.position.set(raceState.target.x, raceState.target.y, raceState.target.z);
+          }
+        }
+      }
+
+      const isFirstPerson = (!inMenu && cameraMode === 2);
+      bikeRig.riderGroup.visible = true;
+      if (bikeRig.setFirstPerson) bikeRig.setFirstPerson(isFirstPerson);
+
+      const speedKmh = Math.abs(physics.speed) * 3.6;
+      const fwdX = -Math.sin(physics.yaw);
+      const fwdZ = -Math.cos(physics.yaw);
+      const rightX = Math.cos(physics.yaw);
+      const rightZ = -Math.sin(physics.yaw);
+
+      if (inMenu) {
+        // Живой 3D-предпросмотр справа от панели меню (при вкладке «Персонаж» камера приближается к водителю!)
+        const isRiderTab = hud.getActiveTab() === 'rider';
+        const previewYaw = physics.yaw + (isRiderTab ? 2.55 : 2.25) + (dragOrbitActive ? 0 : Math.sin(menuSpinTime * 0.35) * 0.22) + orbitYawOffset;
+        const vFwdX = -Math.sin(previewYaw);
+        const vFwdZ = -Math.cos(previewYaw);
+        const dist = (isRiderTab ? 2.42 : 3.30) + orbitZoomOffset;
+        const height = (isRiderTab ? 1.56 : 1.48) + orbitPitchOffset * 2.2;
+        const lookY = isRiderTab ? 1.08 : 0.88;
+
+        camera.fov += (54 - camera.fov) * 0.1;
+        camera.updateProjectionMatrix();
+
+        const desiredX = physics.pos.x - vFwdX * dist;
+        const desiredZ = physics.pos.z - vFwdZ * dist;
+        const gCam = world.getGroundInfo(desiredX, desiredZ).y;
+        const desiredY = Math.max(gCam + 0.7, physics.pos.y + height);
+
+        const baseLook = new THREE.Vector3(physics.pos.x, physics.pos.y + lookY, physics.pos.z);
+        tmpCamDir.copy(baseLook).sub(new THREE.Vector3(desiredX, desiredY, desiredZ)).normalize();
+        tmpCamRight.crossVectors(tmpCamDir, upVec).normalize();
+
+        // Смещаем взгляд чуть влево на широком экране, чтобы мотоцикл и пилот были по центру правой половины
+        const shiftLeft = window.innerWidth >= 860 ? (isRiderTab ? 0.68 : 0.92) : 0;
+        const targetLook = baseLook.clone().addScaledVector(tmpCamRight, -shiftLeft);
+
+        camPos.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * 8));
+        camLook.lerp(targetLook, Math.min(1, dt * 10));
+        camera.position.copy(camPos);
+        camera.lookAt(camLook);
+      } else if (cameraMode === 2) {
+        const targetFov = 88 + Math.min(8, speedKmh / 14);
+        camera.fov += (targetFov - camera.fov) * 0.1;
+        camera.updateProjectionMatrix();
+
+        const keyHeadYaw = ((input.lookLeft ? 1 : 0) - (input.lookRight ? 1 : 0)) * 1.55;
+        const desiredHeadYaw = Math.max(-2.4, Math.min(2.4, headYawTarget + keyHeadYaw));
+        headYaw += (desiredHeadYaw - headYaw) * Math.min(1, dt * 18);
+        headPitch += (headPitchTarget - headPitch) * Math.min(1, dt * 18);
+
+        if (bikeRig.eyeAnchor) {
+          bikeRig.root.updateMatrixWorld(true);
+          bikeRig.eyeAnchor.getWorldPosition(tmpFpEye);
+        } else {
+          tmpFpEye.set(
+            physics.pos.x - fwdX * 0.13 - Math.sin(physics.leanAngle) * 0.28 * rightX,
+            physics.pos.y + 1.39,
+            physics.pos.z - fwdZ * 0.13 - Math.sin(physics.leanAngle) * 0.28 * rightZ
+          );
+        }
+        const eyeGround = world.getGroundInfo(tmpFpEye.x, tmpFpEye.z).y;
+        tmpFpEye.y = Math.max(eyeGround + 0.7, tmpFpEye.y);
+
+        const lookYaw = physics.yaw + physics.steerAngle * 0.22 + headYaw;
+        const lookPitch = Math.max(-0.98, Math.min(0.85, -0.27 + physics.pitchAngle * 0.55 + headPitch));
+        const cosP = Math.cos(lookPitch);
+        const dirX = -Math.sin(lookYaw) * cosP;
+        const dirY = Math.sin(lookPitch);
+        const dirZ = -Math.cos(lookYaw) * cosP;
+
+        camera.position.copy(tmpFpEye);
+        camera.lookAt(tmpFpEye.x + dirX * 10, tmpFpEye.y + dirY * 10, tmpFpEye.z + dirZ * 10);
+      } else {
+        let dist = 5.6;
+        let height = 2.55;
+        let baseAngle = 0;
+        let lookUp = 1.05;
+        if (cameraMode === 1) {
+          dist = 4.15;
+          height = 2.05;
+        } else if (cameraMode === 3) {
+          dist = 3.25;
+          height = 1.45;
+          baseAngle = 2.35;
+          lookUp = 0.85;
+        }
+
+        const viewYaw = physics.yaw + baseAngle + orbitYawOffset;
+        const viewFwdX = -Math.sin(viewYaw);
+        const viewFwdZ = -Math.cos(viewYaw);
+
+        const targetFov = 60 + Math.min(16, speedKmh / 8.5);
+        camera.fov += (targetFov - camera.fov) * 0.08;
+        camera.updateProjectionMatrix();
+
+        const desiredX = physics.pos.x - viewFwdX * dist;
+        const desiredZ = physics.pos.z - viewFwdZ * dist;
+        const groundAtCam = world.getGroundInfo(desiredX, desiredZ).y;
+        const desiredY = Math.max(groundAtCam + 0.75, physics.pos.y + height + orbitPitchOffset * 2.5);
+
+        camPos.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * 9.5));
+        const camGroundNow = world.getGroundInfo(camPos.x, camPos.z).y;
+        if (camPos.y < camGroundNow + 0.65) {
+          camPos.y = camGroundNow + 0.65;
+        }
+        const targetLook = new THREE.Vector3(
+          physics.pos.x + fwdX * (cameraMode === 3 ? 0.1 : 2.2),
+          physics.pos.y + lookUp,
+          physics.pos.z + fwdZ * (cameraMode === 3 ? 0.1 : 2.2)
+        );
+        camLook.lerp(targetLook, Math.min(1, dt * 11));
+
+        camera.position.copy(camPos);
+        camera.lookAt(camLook);
+      }
+
+      multiplayer.update(
+        dt,
+        physics,
+        headlightOn,
+        !inMenu && !!(input.down || input.space),
+        isNight,
+        curMapMode
+      );
+
+      hud.update(
+        dt,
+        physics,
+        headlightOn,
+        TIME_PRESETS[timeMode].label,
+        traffic.getObstacles(),
+        raceState,
+        multiplayer.getRemoteMinimapInfo(curMapMode)
+      );
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  }
+
+  window.addEventListener('DOMContentLoaded', boot);
+})();

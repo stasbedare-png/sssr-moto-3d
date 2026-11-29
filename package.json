@@ -1,0 +1,13 @@
+{
+  "name": "sssr-moto-3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "СССР МОТО 3D — браузерная 3D игра с онлайн-лобби до 16 игроков",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
