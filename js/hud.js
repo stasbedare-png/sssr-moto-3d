@@ -27,7 +27,17 @@
   const FRAME_PRESETS = [
     { name: 'Чёрный', hex: '#181a1d' },
     { name: 'Графит', hex: '#434950' },
-    { name: 'Хаки', hex: '#2b3324' }
+    { name: 'Хаки', hex: '#2b3324' },
+    { name: 'Синий', hex: '#1b46b8' },
+    { name: 'Алый', hex: '#b82820' }
+  ];
+
+  const RIM_PRESETS = [
+    { name: 'Хром', hex: '#eaf0f6' },
+    { name: 'Чёрный', hex: '#16181c' },
+    { name: 'Золото', hex: '#d9a430' },
+    { name: 'Бронза', hex: '#b86b35' },
+    { name: 'Белый', hex: '#eef2f6' }
   ];
 
   const HELMET_PRESETS = ['#e8e2d3', '#d92218', '#e67e22', '#4f6344', '#2d7a9c', '#1b1d20'];
@@ -49,7 +59,10 @@
       this.onlineTopPill = document.getElementById('online-top-pill');
       this.coordsEl = document.getElementById('coords-label');
       this.surfEl = document.getElementById('surface-label');
+      this.ignEl = document.getElementById('ind-ignition');
       this.headEl = document.getElementById('ind-headlight');
+      this.turnLeftEl = document.getElementById('ind-turn-l');
+      this.turnRightEl = document.getElementById('ind-turn-r');
       this.gearEl = document.getElementById('ind-gear');
       this.bikeEl = document.getElementById('ind-bike-name');
       this.odoEl = document.getElementById('odo-value');
@@ -80,13 +93,22 @@
       this.raceBest = document.getElementById('race-best');
 
       this.garageOverlay = document.getElementById('garage-overlay');
+      this.workshopOverlay = document.getElementById('workshop-overlay');
       this.bikeCardsEl = document.getElementById('bike-cards');
 
       this.activeTab = 'bike';
+      this.activeWsTab = 'paint';
       this.airHideTimer = 0;
       this.mapStatic = this.buildStaticMinimap();
       this.setupMenuUI();
+      this.setupWorkshopUI();
       this.setupChatUI();
+      if (this.ignEl) {
+        this.ignEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.callbacks.onToggleIgnition) this.callbacks.onToggleIgnition();
+        });
+      }
       document.body.classList.add('menu-open');
     }
 
@@ -152,12 +174,26 @@
           ctx.fillRect(mx - wPx * 0.5, my - lPx * 0.5, wPx, lPx);
         }
 
-        // Стартовая точка
+        // Стартовая точка и Мотосалон на полигоне
         const [sx, sy] = toMap(0, 12);
         ctx.fillStyle = '#4da3ff';
         ctx.beginPath();
         ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
         ctx.fill();
+
+        const [msx, msy] = toMap(26.5, 12);
+        ctx.fillStyle = '#4da6ff';
+        ctx.fillRect(msx - 4, msy - 4, 8, 8);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(msx - 4, msy - 4, 8, 8);
+
+        const [gx, gy] = toMap(-23.5, 14);
+        ctx.fillStyle = '#3ce69c';
+        ctx.fillRect(gx - 4, gy - 4, 8, 8);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(gx - 4, gy - 4, 8, 8);
 
         return c;
       }
@@ -216,6 +252,7 @@
 
       const spots = [
         [0, 5, '#e6a84c'],
+        [23, 0, '#4da6ff'],
         [0, -210, '#d9534f'],
         [345, -220, '#8ba8b7'],
         [-42, -135, '#4da3ff']
@@ -227,6 +264,18 @@
         ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      const [msx, msy] = toMap(23, 0);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(msx - 3.5, msy - 3.5, 7, 7);
+
+      const [gsx, gsy] = toMap(-23.5, 6.4);
+      ctx.fillStyle = '#3ce69c';
+      ctx.fillRect(gsx - 4, gsy - 4, 8, 8);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(gsx - 4, gsy - 4, 8, 8);
 
       return c;
     }
@@ -250,14 +299,17 @@
       });
     }
 
+    openTab(target) {
+      this.activeTab = target;
+      document.querySelectorAll('.menu-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === target));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + target));
+    }
+
     setupMenuUI() {
       // Переключение вкладок
       document.querySelectorAll('.menu-tab').forEach((tabBtn) => {
         tabBtn.addEventListener('click', () => {
-          const target = tabBtn.dataset.tab;
-          this.activeTab = target;
-          document.querySelectorAll('.menu-tab').forEach((t) => t.classList.toggle('active', t === tabBtn));
-          document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + target));
+          this.openTab(tabBtn.dataset.tab);
         });
       });
 
@@ -289,42 +341,7 @@
         this.bikeCardsEl.appendChild(card);
       });
 
-      // Редактор окраски мотоцикла
-      const bikePicker = document.getElementById('bike-color-picker');
-      this.renderSwatches('bike-swatches', BIKE_PAINT_PRESETS, specs[0].color, (hex) => {
-        bikePicker.value = hex;
-        this.callbacks.onBikeColorChange(hex);
-      });
-      bikePicker.addEventListener('input', (e) => {
-        document.querySelectorAll('#bike-swatches .color-swatch-btn').forEach((el) => el.classList.remove('active'));
-        this.callbacks.onBikeColorChange(e.target.value);
-      });
-      document.getElementById('btn-reset-paint').addEventListener('click', () => {
-        const def = this.callbacks.onResetBikeColor();
-        bikePicker.value = def.bikeHex;
-        this.renderSwatches('bike-swatches', BIKE_PAINT_PRESETS, def.bikeHex, (hex) => {
-          bikePicker.value = hex;
-          this.callbacks.onBikeColorChange(hex);
-        });
-      });
-
-      const frameBox = document.getElementById('frame-swatches');
-      frameBox.innerHTML = '';
-      FRAME_PRESETS.forEach((fp, i) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'pill-btn' + (i === 0 ? ' active' : '');
-        b.textContent = fp.name;
-        b.dataset.hex = fp.hex;
-        b.addEventListener('click', () => {
-          frameBox.querySelectorAll('.pill-btn').forEach((x) => x.classList.remove('active'));
-          b.classList.add('active');
-          this.callbacks.onFrameColorChange(fp.hex);
-        });
-        frameBox.appendChild(b);
-      });
-
-      // Редактор персонажа
+      // Редактор персонажа (краски и детали байка перенесены исключительно в 3D-Гараж!)
       document.querySelectorAll('#facial-buttons .pill-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           document.querySelectorAll('#facial-buttons .pill-btn').forEach((x) => x.classList.remove('active'));
@@ -420,24 +437,6 @@
           if (this.callbacks.onDrainFuel) this.callbacks.onDrainFuel();
         });
       }
-      document.getElementById('btn-repair-cpg').addEventListener('click', () => {
-        this.callbacks.onRepairCpg();
-      });
-
-      const washBtn = document.getElementById('btn-wash-bike');
-      if (washBtn) {
-        washBtn.addEventListener('click', () => {
-          if (this.callbacks.onWashBike) this.callbacks.onWashBike();
-        });
-      }
-
-      document.querySelectorAll('#ural-sidecar-buttons .pill-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (this.callbacks.onToggleUralSidecar) {
-            this.callbacks.onToggleUralSidecar(btn.dataset.sidecar === 'on');
-          }
-        });
-      });
 
       // Мир, заезд и система
       document.getElementById('btn-drive').addEventListener('click', () => {
@@ -798,18 +797,138 @@
       }
     }
 
-    syncCustomizationUI(bikeId, bikeHex, frameHex, riderCfg, bikeState, isTwoStroke, uralHasSidecar) {
-      const bikePicker = document.getElementById('bike-color-picker');
-      bikePicker.value = bikeHex;
-      this.renderSwatches('bike-swatches', BIKE_PAINT_PRESETS, bikeHex, (hex) => {
-        bikePicker.value = hex;
-        this.callbacks.onBikeColorChange(hex);
+    openWorkshopTab(target) {
+      this.activeWsTab = target;
+      document.querySelectorAll('.ws-tab').forEach((t) => t.classList.toggle('active', t.dataset.wstab === target));
+      document.querySelectorAll('.ws-panel').forEach((p) => p.classList.toggle('active', p.id === 'ws-tab-' + target));
+    }
+
+    setupWorkshopUI() {
+      if (!this.workshopOverlay) return;
+      document.querySelectorAll('.ws-tab').forEach((btn) => {
+        btn.addEventListener('click', () => this.openWorkshopTab(btn.dataset.wstab));
       });
 
-      document.querySelectorAll('#frame-swatches .pill-btn').forEach((b) => {
-        b.classList.toggle('active', b.dataset.hex.toLowerCase() === frameHex.toLowerCase());
+      const wsBikePicker = document.getElementById('ws-bike-color-picker');
+      const wsFramePicker = document.getElementById('ws-frame-color-picker');
+      const bindWsPaint = (hex) => {
+        if (wsBikePicker) wsBikePicker.value = hex;
+        if (this.callbacks.onBikeColorChange) this.callbacks.onBikeColorChange(hex);
+      };
+      this.renderSwatches('ws-bike-swatches', BIKE_PAINT_PRESETS, BIKE_PAINT_PRESETS[0].hex, bindWsPaint);
+      if (wsBikePicker) {
+        wsBikePicker.addEventListener('input', (e) => {
+          document.querySelectorAll('#ws-bike-swatches .color-swatch-btn').forEach((el) => el.classList.remove('active'));
+          if (this.callbacks.onBikeColorChange) this.callbacks.onBikeColorChange(e.target.value);
+        });
+      }
+      if (wsFramePicker) {
+        wsFramePicker.addEventListener('input', (e) => {
+          document.querySelectorAll('#ws-frame-swatches .pill-btn').forEach((x) => x.classList.remove('active'));
+          if (this.callbacks.onFrameColorChange) this.callbacks.onFrameColorChange(e.target.value);
+        });
+      }
+      const wsResetPaint = document.getElementById('ws-btn-reset-paint');
+      if (wsResetPaint) {
+        wsResetPaint.addEventListener('click', () => {
+          if (!this.callbacks.onResetBikeColor) return;
+          const def = this.callbacks.onResetBikeColor();
+          if (wsBikePicker) wsBikePicker.value = def.bikeHex;
+          if (wsFramePicker) wsFramePicker.value = def.frameHex;
+          this.renderSwatches('ws-bike-swatches', BIKE_PAINT_PRESETS, def.bikeHex, bindWsPaint);
+          document.querySelectorAll('#ws-frame-swatches .pill-btn').forEach((b) => {
+            b.classList.toggle('active', b.dataset.hex.toLowerCase() === def.frameHex.toLowerCase());
+          });
+          document.querySelectorAll('#ws-rim-swatches .pill-btn').forEach((b) => {
+            b.classList.toggle('active', b.dataset.hex.toLowerCase() === def.rimHex.toLowerCase());
+          });
+        });
+      }
+
+      const populatePresetBtns = (boxId, presets, cb) => {
+        const box = document.getElementById(boxId);
+        if (!box) return;
+        box.innerHTML = '';
+        presets.forEach((p, i) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'pill-btn' + (i === 0 ? ' active' : '');
+          b.textContent = p.name;
+          b.dataset.hex = p.hex;
+          b.addEventListener('click', () => {
+            box.querySelectorAll('.pill-btn').forEach((x) => x.classList.remove('active'));
+            b.classList.add('active');
+            cb(p.hex);
+          });
+          box.appendChild(b);
+        });
+      };
+      populatePresetBtns('ws-frame-swatches', FRAME_PRESETS, (hex) => {
+        if (wsFramePicker) wsFramePicker.value = hex;
+        if (this.callbacks.onFrameColorChange) this.callbacks.onFrameColorChange(hex);
+      });
+      populatePresetBtns('ws-rim-swatches', RIM_PRESETS, (hex) => {
+        if (this.callbacks.onRimColorChange) this.callbacks.onRimColorChange(hex);
       });
 
+      const bindTuningRow = (containerId, key, numeric) => {
+        const box = document.getElementById(containerId);
+        if (!box) return;
+        box.querySelectorAll('.pill-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            box.querySelectorAll('.pill-btn').forEach((x) => x.classList.remove('active'));
+            btn.classList.add('active');
+            if (this.callbacks.onTuningChange) {
+              const val = numeric ? Number(btn.dataset.val) : btn.dataset.val;
+              this.callbacks.onTuningChange({ [key]: val });
+            }
+          });
+        });
+      };
+      bindTuningRow('ws-windshield-btns', 'windshield', false);
+      bindTuningRow('ws-exhaust-btns', 'exhaustType', false);
+      bindTuningRow('ws-headlight-btns', 'headlightType', false);
+      bindTuningRow('ws-tire-btns', 'tireType', false);
+      bindTuningRow('ws-engine-btns', 'engineStage', true);
+      bindTuningRow('ws-carb-btns', 'carbStage', true);
+      bindTuningRow('ws-gearing-btns', 'gearing', false);
+      bindTuningRow('ws-susp-btns', 'suspensionStage', true);
+
+      const bindTogglePart = (btnId, key) => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+          const next = !btn.classList.contains('active');
+          btn.classList.toggle('active', next);
+          if (this.callbacks.onTuningChange) {
+            this.callbacks.onTuningChange({ [key]: next });
+          }
+        });
+      };
+      bindTogglePart('ws-btn-crashbars', 'crashBars');
+      bindTogglePart('ws-btn-topcase', 'topCase');
+      bindTogglePart('ws-btn-auxlight', 'auxLight');
+
+      document.querySelectorAll('#ws-sidecar-btns .pill-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (this.callbacks.onToggleUralSidecar) {
+            this.callbacks.onToggleUralSidecar(btn.dataset.sidecar === 'on');
+          }
+        });
+      });
+
+      const bindWsClick = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el && fn) el.addEventListener('click', fn);
+      };
+      bindWsClick('ws-btn-wash', () => this.callbacks.onWashBike && this.callbacks.onWashBike());
+      bindWsClick('ws-btn-repair-cpg', () => this.callbacks.onRepairCpg && this.callbacks.onRepairCpg());
+      bindWsClick('ws-btn-refuel', () => this.callbacks.onRefuel && this.callbacks.onRefuel(33));
+      bindWsClick('ws-btn-reset-tune', () => this.callbacks.onResetTuning && this.callbacks.onResetTuning());
+      bindWsClick('ws-btn-exit', () => this.setWorkshopVisible(false));
+    }
+
+    syncCustomizationUI(bikeId, bikeHex, frameHex, riderCfg, bikeState, isTwoStroke, uralHasSidecar, rimHex) {
       if (riderCfg) {
         document.getElementById('helmet-color-picker').value = riderCfg.helmetColor;
         document.getElementById('jacket-color-picker').value = riderCfg.jacketColor;
@@ -820,25 +939,103 @@
       document.getElementById('four-stroke-note').style.display = isTwoStroke ? 'none' : 'block';
       document.getElementById('cpg-block').style.display = isTwoStroke ? 'block' : 'none';
 
-      const sidecarBlock = document.getElementById('ural-sidecar-block');
+      if (bikeState) {
+        document.getElementById('oil-slider').value = bikeState.oilMl;
+        this.updateOilVerdictUI(bikeState.oilMl);
+      }
+
+      this.syncWorkshopUI(bikeId, bikeHex, frameHex, rimHex || '#eaf0f6', bikeState, uralHasSidecar);
+    }
+
+    syncWorkshopUI(bikeId, bikeHex, frameHex, rimHex, bikeState, uralHasSidecar) {
+      if (!this.workshopOverlay) return;
+      const spec = (window.SovietMoto.BIKE_SPECS || []).find((b) => b.id === bikeId);
+      const titleEl = document.getElementById('ws-bike-title');
+      if (titleEl && spec) titleEl.textContent = spec.name.toUpperCase();
+
+      const wsBikePicker = document.getElementById('ws-bike-color-picker');
+      const wsFramePicker = document.getElementById('ws-frame-color-picker');
+      if (wsBikePicker && bikeHex) wsBikePicker.value = bikeHex;
+      if (wsFramePicker && frameHex) wsFramePicker.value = frameHex;
+      if (bikeHex) {
+        this.renderSwatches('ws-bike-swatches', BIKE_PAINT_PRESETS, bikeHex, (hex) => {
+          if (wsBikePicker) wsBikePicker.value = hex;
+          if (this.callbacks.onBikeColorChange) this.callbacks.onBikeColorChange(hex);
+        });
+      }
+      if (frameHex) {
+        document.querySelectorAll('#ws-frame-swatches .pill-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.hex.toLowerCase() === frameHex.toLowerCase());
+        });
+      }
+      if (rimHex) {
+        document.querySelectorAll('#ws-rim-swatches .pill-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.hex.toLowerCase() === rimHex.toLowerCase());
+        });
+      }
+
+      const tune = (bikeState && bikeState.tuning) || {};
+      const syncRow = (boxId, curVal) => {
+        const box = document.getElementById(boxId);
+        if (!box) return;
+        box.querySelectorAll('.pill-btn').forEach((b) => {
+          b.classList.toggle('active', String(b.dataset.val) === String(curVal));
+        });
+      };
+      syncRow('ws-windshield-btns', tune.windshield || 'none');
+      syncRow('ws-exhaust-btns', tune.exhaustType || 'stock');
+      syncRow('ws-headlight-btns', tune.headlightType || 'stock');
+      syncRow('ws-tire-btns', tune.tireType || 'road');
+      syncRow('ws-engine-btns', tune.engineStage || 0);
+      syncRow('ws-carb-btns', tune.carbStage || 0);
+      syncRow('ws-gearing-btns', tune.gearing || 'stock');
+      syncRow('ws-susp-btns', tune.suspensionStage || 0);
+
+      const cbBtn = document.getElementById('ws-btn-crashbars');
+      if (cbBtn) cbBtn.classList.toggle('active', !!tune.crashBars);
+      const tcBtn = document.getElementById('ws-btn-topcase');
+      if (tcBtn) tcBtn.classList.toggle('active', !!tune.topCase);
+      const axBtn = document.getElementById('ws-btn-auxlight');
+      if (axBtn) axBtn.classList.toggle('active', !!tune.auxLight);
+
+      const sidecarBlock = document.getElementById('ws-ural-sidecar-block');
       if (sidecarBlock) {
         sidecarBlock.style.display = bikeId === 'ural' ? 'block' : 'none';
         const scOn = uralHasSidecar !== false;
-        const statusEl = document.getElementById('ural-sidecar-status');
-        if (statusEl) statusEl.textContent = scOn ? 'Установлена' : 'Снята (одиночка)';
-        document.querySelectorAll('#ural-sidecar-buttons .pill-btn').forEach((btn) => {
+        const stEl = document.getElementById('ws-sidecar-status');
+        if (stEl) stEl.textContent = scOn ? 'Установлена' : 'Снята (одиночка)';
+        document.querySelectorAll('#ws-sidecar-btns .pill-btn').forEach((btn) => {
           btn.classList.toggle('active', (btn.dataset.sidecar === 'on') === scOn);
         });
       }
 
+      if (spec) {
+        const scBoost = (spec.id === 'ural' && uralHasSidecar === false) ? 12 : 0;
+        const eSpd = tune.engineStage === 2 ? 1.24 : (tune.engineStage === 1 ? 1.12 : 1.0);
+        const eAcc = tune.engineStage === 2 ? 1.32 : (tune.engineStage === 1 ? 1.16 : 1.0);
+        const cSpd = tune.carbStage === 1 ? 1.05 : 1.0;
+        const cAcc = tune.carbStage === 1 ? 1.14 : 1.0;
+        const xSpd = tune.exhaustType === 'sport' ? 1.07 : 1.0;
+        const xAcc = tune.exhaustType === 'sport' ? 1.10 : 1.0;
+        const gSpd = tune.gearing === 'speed' ? 1.14 : (tune.gearing === 'torque' ? 0.92 : 1.0);
+        const gAcc = tune.gearing === 'torque' ? 1.22 : (tune.gearing === 'speed' ? 0.92 : 1.0);
+
+        const maxSpd = Math.round((spec.maxSpeed + scBoost) * eSpd * cSpd * xSpd * gSpd);
+        const accPct = Math.round(((spec.id === 'ural' && uralHasSidecar === false) ? 1.24 : 1.0) * eAcc * cAcc * xAcc * gAcc * 100);
+        const readout = document.getElementById('ws-specs-readout');
+        if (readout) readout.textContent = `${maxSpd} км/ч • ${accPct}% тяга`;
+        const barSpd = document.getElementById('ws-stat-speed');
+        const barAcc = document.getElementById('ws-stat-accel');
+        if (barSpd) barSpd.style.width = Math.min(100, Math.round((maxSpd / 160) * 100)) + '%';
+        if (barAcc) barAcc.style.width = Math.min(100, Math.round((accPct / 170) * 100)) + '%';
+      }
+
       if (bikeState) {
-        document.getElementById('oil-slider').value = bikeState.oilMl;
-        this.updateOilVerdictUI(bikeState.oilMl);
         const dirtPct = Math.round((bikeState.dirt || 0) * 100);
-        const menuDirtBar = document.getElementById('menu-dirt-bar');
-        const menuDirtText = document.getElementById('menu-dirt-text');
-        if (menuDirtBar) menuDirtBar.style.width = dirtPct + '%';
-        if (menuDirtText) menuDirtText.textContent = dirtPct + '%';
+        const wsDirtBar = document.getElementById('ws-dirt-bar');
+        const wsDirtText = document.getElementById('ws-dirt-text');
+        if (wsDirtBar) wsDirtBar.style.width = dirtPct + '%';
+        if (wsDirtText) wsDirtText.textContent = dirtPct + '%';
       }
     }
 
@@ -964,8 +1161,9 @@
     }
 
     setGarageVisible(visible) {
+      if (visible && this.workshopOverlay) this.workshopOverlay.style.display = 'none';
       this.garageOverlay.style.display = visible ? 'flex' : 'none';
-      document.body.classList.toggle('menu-open', !!visible);
+      document.body.classList.toggle('menu-open', !!(visible || this.isWorkshopVisible()));
       if (this.callbacks.onMenuVisibilityChange) {
         this.callbacks.onMenuVisibilityChange(!!visible);
       }
@@ -975,7 +1173,29 @@
       return this.garageOverlay.style.display !== 'none';
     }
 
+    setWorkshopVisible(visible) {
+      if (!this.workshopOverlay) return;
+      if (visible) this.garageOverlay.style.display = 'none';
+      this.workshopOverlay.style.display = visible ? 'flex' : 'none';
+      document.body.classList.toggle('menu-open', !!(visible || this.isGarageVisible()));
+      if (this.callbacks.onWorkshopVisibilityChange) {
+        this.callbacks.onWorkshopVisibilityChange(!!visible);
+      }
+    }
+
+    isWorkshopVisible() {
+      return !!(this.workshopOverlay && this.workshopOverlay.style.display !== 'none');
+    }
+
+    isAnyModalVisible() {
+      return this.isGarageVisible() || this.isWorkshopVisible();
+    }
+
     toggleGarage() {
+      if (this.isWorkshopVisible()) {
+        this.setWorkshopVisible(false);
+        return;
+      }
       this.setGarageVisible(!this.isGarageVisible());
     }
 
@@ -999,7 +1219,7 @@
       this.airHideTimer = 2.4;
     }
 
-    drawSpeedometer(speedKmh, rpmNorm) {
+    drawSpeedometer(speedKmh, rpmNorm, wheelSpinNorm = 0) {
       const ctx = this.sctx;
       const w = 210;
       const h = 186;
@@ -1055,6 +1275,18 @@
         }
       }
 
+      if (wheelSpinNorm > 0.14) {
+        const pulse = 0.72 + Math.min(0.28, wheelSpinNorm * 0.35);
+        ctx.fillStyle = wheelSpinNorm > 0.65 ? `rgba(217, 69, 52, ${pulse})` : `rgba(230, 146, 46, ${pulse})`;
+        ctx.fillRect(cx - 21, cy + 9, 42, 13);
+        ctx.strokeStyle = '#ffd275';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - 21, cy + 9, 42, 13);
+        ctx.fillStyle = '#fff5dc';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillText('БУКС', cx, cy + 16);
+      }
+
       ctx.fillStyle = '#8b9299';
       ctx.font = 'bold 9.5px sans-serif';
       ctx.fillText('КМ/Ч', cx, cy + 30);
@@ -1077,7 +1309,7 @@
       ctx.fill();
     }
 
-    drawMinimap(playerPos, playerYaw, trafficCars, activeCheckpoint, remotePlayers) {
+    drawMinimap(playerPos, playerYaw, trafficCars, activeCheckpoint, remotePlayers, parkedBike) {
       const ctx = this.mctx;
       const size = 190;
       const isTest = this.world.getMapMode && this.world.getMapMode() === 'test';
@@ -1104,6 +1336,21 @@
         ctx.beginPath();
         ctx.arc(cx, cy, 6, 0, Math.PI * 2);
         ctx.stroke();
+      }
+
+      if (parkedBike) {
+        const [bx, by] = toMap(parkedBike.x, parkedBike.z);
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(-(parkedBike.yaw || 0));
+        ctx.fillStyle = '#ffbe4d';
+        ctx.strokeStyle = '#18130a';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.rect(-2.5, -5, 5, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
       }
 
       const [px, py] = toMap(playerPos.x, playerPos.z);
@@ -1149,26 +1396,59 @@
     }
 
     update(dt, physics, headlightOn, timeLabel, trafficCars, raceState, remotePlayers) {
-      const speedKmh = Math.abs(physics.speed) * 3.6;
-      const shownRpm = physics.engineRunning ? physics.rpmNorm : 0;
-      this.drawSpeedometer(speedKmh, shownRpm);
+      const walking = !!physics.onFoot;
+      const speedKmh = Math.abs(walking ? physics.walkerSpeed : physics.speed) * 3.6;
+      const shownRpm = (!walking && physics.engineRunning) ? physics.rpmNorm : 0;
+      const activePos = walking ? physics.walkerPos : physics.pos;
+      const activeYaw = walking ? physics.walkerYaw : physics.yaw;
+      const activeSurf = walking ? physics.walkerSurface : physics.surface;
+      this.drawSpeedometer(speedKmh, shownRpm, walking ? 0 : (physics.wheelSpinNorm || 0));
       this.drawMinimap(
-        physics.pos,
-        physics.yaw,
+        activePos,
+        activeYaw,
         trafficCars,
         raceState.active ? raceState.target : null,
-        remotePlayers
+        remotePlayers,
+        walking ? { x: physics.pos.x, z: physics.pos.z, yaw: physics.yaw } : null
       );
 
-      this.locEl.textContent = this.world.getLocationName(physics.pos.x, physics.pos.z);
+      this.locEl.textContent = this.world.getLocationName(activePos.x, activePos.z);
       this.timeEl.textContent = timeLabel;
-      this.coordsEl.textContent = `${Math.round(physics.pos.x)}, ${Math.round(physics.pos.z)}`;
-      this.surfEl.textContent = SURFACE_NAMES[physics.surface] || 'Дорога';
+      this.coordsEl.textContent = `${Math.round(activePos.x)}, ${Math.round(activePos.z)}`;
+      const surfText = SURFACE_NAMES[activeSurf] || 'Дорога';
+      this.surfEl.textContent = walking ? `🚶 ${surfText}` : surfText;
 
-      this.headEl.className = 'dash-ind' + (headlightOn ? ' on-blue' : '');
+      const ignOn = !!physics.ignitionOn;
+      if (this.ignEl) {
+        this.ignEl.className = 'dash-ind dash-ign' + (ignOn ? ' on-ign' : '');
+      }
+      const tcIgnBtn = document.getElementById('tc-ign');
+      if (tcIgnBtn) tcIgnBtn.classList.toggle('on', ignOn);
+      this.headEl.className = 'dash-ind' + ((ignOn && headlightOn) ? ' on-blue' : '');
+      const tSig = physics.turnSignal || 0;
+      const tLit = ignOn && !!physics.turnFlashOn;
+      const lSel = tSig === 1 || tSig === 3;
+      const rSel = tSig === 2 || tSig === 3;
+      if (this.turnLeftEl) this.turnLeftEl.className = 'dash-ind dash-turn' + (lSel && tLit ? ' on-turn' : '');
+      if (this.turnRightEl) this.turnRightEl.className = 'dash-ind dash-turn' + (rSel && tLit ? ' on-turn' : '');
       const tcLightBtn = document.getElementById('tc-light');
-      if (tcLightBtn) tcLightBtn.classList.toggle('on', !!headlightOn);
-      this.gearEl.textContent = physics.gear === 0 ? 'N' : (physics.gear === -1 ? 'R' : String(physics.gear));
+      if (tcLightBtn) tcLightBtn.classList.toggle('on', ignOn && !!headlightOn);
+      const tcTurnL = document.getElementById('tc-turn-left');
+      const tcTurnH = document.getElementById('tc-turn-hazard');
+      const tcTurnR = document.getElementById('tc-turn-right');
+      if (tcTurnL) {
+        tcTurnL.classList.toggle('on', tSig === 1);
+        tcTurnL.classList.toggle('lit', tSig === 1 && tLit);
+      }
+      if (tcTurnH) {
+        tcTurnH.classList.toggle('on', tSig === 3);
+        tcTurnH.classList.toggle('lit', tSig === 3 && tLit);
+      }
+      if (tcTurnR) {
+        tcTurnR.classList.toggle('on', tSig === 2);
+        tcTurnR.classList.toggle('lit', tSig === 2 && tLit);
+      }
+      this.gearEl.textContent = walking ? '🚶' : (physics.gear === 0 ? 'N' : (physics.gear === -1 ? 'R' : String(physics.gear)));
       this.bikeEl.textContent = physics.bikeSpec.name;
       this.odoEl.textContent = physics.odometerKm.toFixed(1) + ' км';
 
@@ -1207,26 +1487,34 @@
         this.hudMixVal.className = 'mix-ok';
       }
 
-      // Синхронизация прогресс-баров внутри меню, если оно открыто
-      if (this.isGarageVisible()) {
-        const menuDirtBar = document.getElementById('menu-dirt-bar');
-        const menuDirtText = document.getElementById('menu-dirt-text');
-        if (menuDirtBar) menuDirtBar.style.width = dirtPct + '%';
-        if (menuDirtText) menuDirtText.textContent = dirtPct + '%';
-        document.getElementById('menu-fuel-bar').style.width = fuelPct + '%';
-        document.getElementById('menu-fuel-text').textContent = fuelPct + '%';
-        document.getElementById('menu-cpg-bar').style.width = cpgPct + '%';
-        document.getElementById('menu-cpg-text').textContent = cpgPct + '%';
-        document.getElementById('menu-cpg-bar').className = 'stat-fill cpg-fill' + (cpgPct <= 25 ? ' crit' : (cpgPct <= 60 ? ' warn' : ''));
+      // Синхронизация прогресс-баров внутри меню или 3D-мастерской
+      if (this.isGarageVisible() || this.isWorkshopVisible()) {
+        const wsDirtBar = document.getElementById('ws-dirt-bar');
+        const wsDirtText = document.getElementById('ws-dirt-text');
+        if (wsDirtBar) wsDirtBar.style.width = dirtPct + '%';
+        if (wsDirtText) wsDirtText.textContent = dirtPct + '%';
+        const mfBar = document.getElementById('menu-fuel-bar');
+        const mfTxt = document.getElementById('menu-fuel-text');
+        const mcBar = document.getElementById('menu-cpg-bar');
+        const mcTxt = document.getElementById('menu-cpg-text');
+        if (mfBar) mfBar.style.width = fuelPct + '%';
+        if (mfTxt) mfTxt.textContent = fuelPct + '%';
+        if (mcBar) {
+          mcBar.style.width = cpgPct + '%';
+          mcBar.className = 'stat-fill cpg-fill' + (cpgPct <= 25 ? ' crit' : (cpgPct <= 60 ? ' warn' : ''));
+        }
+        if (mcTxt) mcTxt.textContent = cpgPct + '%';
         const cpgDesc = document.getElementById('menu-cpg-desc');
-        if (cpgPct <= 0) {
-          cpgDesc.textContent = 'КЛИН ЦПГ! Поршневая заклинила от сухого трения — требуется капиталка.';
-        } else if (cpgPct < 55) {
-          cpgDesc.textContent = 'Сильный износ колец и цилиндра! Слышен звон, тяга упала.';
-        } else if (cpgPct < 85) {
-          cpgDesc.textContent = 'Небольшой износ ЦПГ. Долейте масла до нормы (25–40 мл/л).';
-        } else {
-          cpgDesc.textContent = 'Компрессия в норме, поршневая работает чисто.';
+        if (cpgDesc) {
+          if (cpgPct <= 0) {
+            cpgDesc.textContent = 'КЛИН ЦПГ! Поршневая заклинила от сухого трения — требуется капиталка.';
+          } else if (cpgPct < 55) {
+            cpgDesc.textContent = 'Сильный износ колец и цилиндра! Слышен звон, тяга упала.';
+          } else if (cpgPct < 85) {
+            cpgDesc.textContent = 'Небольшой износ ЦПГ. Долейте масла до нормы (25–40 мл/л).';
+          } else {
+            cpgDesc.textContent = 'Компрессия в норме, поршневая работает чисто.';
+          }
         }
       }
 

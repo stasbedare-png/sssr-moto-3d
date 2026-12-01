@@ -159,10 +159,17 @@ html, body, #game-root {
   border-color: var(--accent-amber);
 }
 
-.hud-btn.active {
+.hud-btn.active,
+.hud-btn.active-mode {
   background: rgba(230, 168, 76, 0.34);
   border-color: #ffe29a;
   color: #fff6df;
+}
+
+.hud-btn.active-mode {
+  background: rgba(60, 230, 156, 0.24);
+  border-color: rgba(88, 240, 174, 0.78);
+  color: #dfffea;
 }
 
 .hud-icon-btn {
@@ -228,6 +235,11 @@ html, body, #game-root {
 .zone-action-btn.garage-zone {
   border-color: rgba(60, 230, 156, 0.78);
   color: #e4fff2;
+}
+
+.zone-action-btn.showroom-zone {
+  border-color: rgba(77, 166, 255, 0.88);
+  color: #e2f1ff;
 }
 
 .zone-action-btn:hover {
@@ -331,6 +343,7 @@ body.touch-mode .zone-action-btn {
 .minimap-legend {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   font-size: 10px;
   color: var(--text-muted);
   padding: 0 2px;
@@ -380,6 +393,36 @@ body.touch-mode .zone-action-btn {
   background: rgba(74, 155, 255, 0.25);
   color: #9ed0ff;
   border-color: #5ca7ff;
+}
+
+.dash-ind.dash-turn {
+  padding: 2px 4px;
+  font-size: 9.5px;
+}
+
+.dash-ind.dash-ign {
+  cursor: pointer;
+  padding: 2px 6px;
+  font-size: 10px;
+  transition: all 0.15s;
+}
+
+.dash-ind.dash-ign:hover {
+  border-color: rgba(230, 168, 76, 0.7);
+}
+
+.dash-ind.dash-ign.on-ign {
+  background: rgba(60, 230, 156, 0.24);
+  color: #82f5c3;
+  border-color: rgba(60, 230, 156, 0.72);
+  box-shadow: 0 0 8px rgba(60, 230, 156, 0.35);
+}
+
+.dash-ind.on-turn {
+  background: rgba(255, 166, 36, 0.35);
+  color: #ffd366;
+  border-color: #ffae34;
+  box-shadow: 0 0 8px rgba(255, 174, 52, 0.55);
 }
 
 .dash-ind.active {
@@ -504,6 +547,54 @@ body.touch-mode .zone-action-btn {
   z-index: 30;
   padding: 16px;
   pointer-events: none;
+}
+
+.workshop-modal {
+  border-color: rgba(60, 230, 156, 0.45);
+}
+
+.workshop-tag {
+  color: #69edb4;
+  background: rgba(60, 230, 156, 0.14);
+  border-color: rgba(60, 230, 156, 0.35);
+}
+
+.workshop-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ws-panel {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ws-panel.active {
+  display: flex;
+}
+
+.garage-locked-note {
+  border-color: rgba(60, 230, 156, 0.35);
+  background: rgba(24, 38, 34, 0.72);
+}
+
+.mini-color-input {
+  width: 28px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.workshop-exit-btn {
+  background: linear-gradient(135deg, #1d704d, #279367);
+  border-color: rgba(114, 247, 192, 0.5);
+}
+
+.workshop-exit-btn:hover {
+  background: linear-gradient(135deg, #248a5f, #31ae7b);
 }
 
 .garage-modal {
@@ -1047,10 +1138,48 @@ body.touch-mode #controls-strip {
   color: #fff;
 }
 
-.touch-left-zone {
+.touch-left-col {
   position: fixed;
   left: max(14px, env(safe-area-inset-left));
   bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.touch-turn-row {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-turn-btn {
+  width: 44px;
+  height: 34px;
+  border-radius: 10px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.touch-turn-btn.on {
+  background: rgba(255, 162, 34, 0.45);
+  border-color: #ffc864;
+  color: #fff2c6;
+  box-shadow: 0 0 10px rgba(255, 168, 40, 0.45);
+}
+
+.touch-turn-btn.lit {
+  background: rgba(255, 184, 54, 0.82);
+  border-color: #fff0a8;
+  color: #1c1306;
+}
+
+.touch-left-zone {
   display: flex;
   gap: 12px;
   pointer-events: auto;
@@ -1306,6 +1435,11 @@ body.touch-mode .toast-box {
     height: 64px;
     font-size: 22px;
   }
+  .touch-turn-btn {
+    width: 39px;
+    height: 30px;
+    font-size: 12px;
+  }
   .touch-gas-btn {
     width: 72px;
     height: 72px;
@@ -1374,6 +1508,11 @@ body.touch-mode .toast-box {
     width: 64px;
     height: 64px;
     font-size: 22px;
+  }
+  .touch-turn-btn {
+    width: 39px;
+    height: 30px;
+    font-size: 12px;
   }
   .touch-gas-btn {
     width: 72px;

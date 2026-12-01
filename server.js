@@ -145,6 +145,17 @@ function sanitizeMeta(raw) {
   };
 }
 
+function sanitizeEnv(raw, prev) {
+  const cur = prev || { timeMode: 'day', weatherMode: 'clear' };
+  const validTimes = new Set(['morning', 'day', 'sunset', 'night']);
+  const validWeather = new Set(['clear', 'cloudy', 'rain', 'fog']);
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    timeMode: validTimes.has(r.timeMode) ? r.timeMode : cur.timeMode,
+    weatherMode: validWeather.has(r.weatherMode) ? r.weatherMode : cur.weatherMode
+  };
+}
+
 function handleJsonMessage(client, str) {
   let msg;
   try {
@@ -174,7 +185,7 @@ function handleJsonMessage(client, str) {
         sendJson(client, { t: 'err', msg: `Комната «${code}» не найдена` });
         return;
       }
-      room = { code, clients: new Set() };
+      room = { code, clients: new Set(), worldState: sanitizeEnv(msg.env, null) };
       rooms.set(code, room);
     }
 
@@ -205,6 +216,7 @@ function handleJsonMessage(client, str) {
       pid,
       room: room.code,
       maxPlayers: MAX_PLAYERS,
+      env: room.worldState,
       players: existingPeers
     });
 
@@ -233,6 +245,20 @@ function handleJsonMessage(client, str) {
     broadcastJson(client.room, { t: 'kick', pid: client.pid, ok: !!msg.ok }, client);
   } else if (msg.t === 'shift') {
     broadcastJson(client.room, { t: 'shift', pid: client.pid, dir: Number(msg.dir) || 0 }, client);
+  } else if (msg.t === 'chat') {
+    const text = String(msg.text || '').trim().slice(0, 140);
+    if (text) {
+      broadcastJson(client.room, { t: 'chat', pid: client.pid, name: client.meta.name, text }, client);
+    }
+  } else if (msg.t === 'env') {
+    client.room.worldState = sanitizeEnv(msg, client.room.worldState);
+    broadcastJson(client.room, {
+      t: 'env',
+      pid: client.pid,
+      name: client.meta.name,
+      timeMode: client.room.worldState.timeMode,
+      weatherMode: client.room.worldState.weatherMode
+    }, client);
   }
 }
 

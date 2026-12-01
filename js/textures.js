@@ -369,17 +369,24 @@
         ctx.fillRect(0, 0, 256, 96);
 
         if (bikeId === 'izh') {
-          // Чёрная плашка с белой/серебристой окантовкой и логотипом ИЖ (как на фото 1)
-          ctx.fillStyle = '#151618';
-          ctx.fillRect(28, 18, 200, 60);
-          ctx.strokeStyle = '#eceef0';
+          // Фирменный косой шильдик ИЖ на передней грани бака (чёрный скос + хромированная рамка + логотип ИЖ)
+          ctx.beginPath();
+          ctx.moveTo(22, 18);
+          ctx.lineTo(242, 26);
+          ctx.lineTo(234, 78);
+          ctx.lineTo(14, 70);
+          ctx.closePath();
+          ctx.fillStyle = '#141517';
+          ctx.fill();
           ctx.lineWidth = 4;
-          ctx.strokeRect(32, 22, 192, 52);
-          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#eef2f5';
+          ctx.stroke();
+
+          ctx.fillStyle = '#f5f7fa';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = 'italic bold 40px "Segoe UI", Arial, sans-serif';
-          ctx.fillText('ИЖ', 128, 50);
+          ctx.font = 'italic 900 40px "Segoe UI", Arial, sans-serif';
+          ctx.fillText('ИЖ', 128, 49);
         } else if (bikeId === 'jawa') {
           // Крупная белая надпись JAWA прямо по красному баку (фото 3)
           ctx.fillStyle = '#ffffff';
@@ -405,6 +412,46 @@
           ctx.textBaseline = 'middle';
           ctx.font = 'bold 16px sans-serif';
           ctx.fillText('ЗиД', 128, 49);
+        } else if (bikeId === 'alpha') {
+          // Alpha RX: глянцевый чёрный фон + широкая бело-серебристая волна снизу и надпись MotoLand (фото 1)
+          ctx.fillStyle = '#14161a';
+          ctx.fillRect(0, 0, 256, 96);
+          ctx.beginPath();
+          ctx.moveTo(0, 42);
+          ctx.quadraticCurveTo(118, 12, 256, 36);
+          ctx.lineTo(256, 96);
+          ctx.lineTo(0, 96);
+          ctx.closePath();
+          ctx.fillStyle = '#eef1f5';
+          ctx.fill();
+          ctx.strokeStyle = '#14161a';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(14, 58);
+          ctx.quadraticCurveTo(124, 30, 242, 50);
+          ctx.stroke();
+          ctx.fillStyle = '#1a1d22';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = 'italic bold 24px "Segoe UI", Arial, sans-serif';
+          ctx.fillText('MotoLand', 128, 66);
+        } else if (bikeId === 'farmer') {
+          // Farmer: синяя диагональная рама с чёрно-белой спортивной полосой FARMER (фото 2)
+          ctx.fillStyle = bgColor || '#1b46b8';
+          ctx.fillRect(0, 0, 256, 96);
+          ctx.fillStyle = '#f0f3f8';
+          ctx.fillRect(0, 22, 256, 52);
+          ctx.fillStyle = '#14171c';
+          ctx.fillRect(0, 28, 256, 40);
+          ctx.fillStyle = '#f4f6fa';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = 'italic 900 28px "Segoe UI", Arial, sans-serif';
+          ctx.fillText('FARMER', 132, 49);
+        } else if (bikeId === 'pilot') {
+          // ЗиД-50 Пилот: чистый глянцевый красный бак (фото 3)
+          ctx.fillStyle = bgColor || '#dd1c18';
+          ctx.fillRect(0, 0, 256, 96);
         } else {
           // Урал: кремовая цировка (фото 2)
           ctx.fillStyle = stripeColor || '#ece4c8';
@@ -415,30 +462,61 @@
         return t;
       },
 
+      createKneepadTexture: function () {
+        const c = makeCanvas(256, 192);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#18191b';
+        ctx.fillRect(0, 0, 256, 192);
+        // Вертикальные резиновые рёбра нигрипса Иж Планета-5 + рельефная окантовка по краям
+        for (let x = 20; x < 236; x += 10) {
+          ctx.fillStyle = '#25272a';
+          ctx.fillRect(x, 18, 5, 156);
+          ctx.fillStyle = '#0e0f10';
+          ctx.fillRect(x + 5, 18, 5, 156);
+        }
+        ctx.strokeStyle = '#2c2f33';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(8, 8, 240, 176);
+        const t = new THREE.CanvasTexture(c);
+        t.encoding = THREE.sRGBEncoding;
+        return t;
+      },
+
       createSidePanelTexture: function (bikeId, bgColor) {
         const c = makeCanvas(256, 160);
         const ctx = c.getContext('2d');
         ctx.fillStyle = bgColor || '#d92218';
         ctx.fillRect(0, 0, 256, 160);
-        ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-        ctx.lineWidth = 6;
-        ctx.strokeRect(8, 8, 240, 144);
 
         if (bikeId === 'izh') {
-          ctx.fillStyle = '#191a1c';
-          ctx.fillRect(28, 58, 200, 42);
-          ctx.fillStyle = '#e8ecf0';
+          // Горизонтальная шильдик-полоса "планета 5" и мягкий штампованный кант как на фото
+          ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(8, 8, 240, 144);
+
+          ctx.fillStyle = '#141517';
+          ctx.fillRect(0, 58, 256, 26);
+          ctx.strokeStyle = 'rgba(236,242,246,0.55)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(2, 60, 252, 22);
+          ctx.fillStyle = '#f5f7fa';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = 'italic bold 28px "Segoe UI", Arial, sans-serif';
-          ctx.fillText('планета 5', 128, 80);
+          ctx.font = 'italic bold 21px "Segoe UI", Arial, sans-serif';
+          ctx.fillText('планета 5', 128, 72);
         } else if (bikeId === 'jawa') {
+          ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(8, 8, 240, 144);
           ctx.fillStyle = '#ffffff';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'top';
           ctx.font = 'italic bold 36px "Segoe UI", Arial, sans-serif';
           ctx.fillText('350', 22, 16);
         } else if (bikeId === 'voskhod') {
+          ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(8, 8, 240, 144);
           ctx.fillStyle = '#17191c';
           ctx.fillRect(26, 60, 204, 38);
           ctx.strokeStyle = '#d4d8dc';
@@ -449,6 +527,49 @@
           ctx.textBaseline = 'middle';
           ctx.font = 'bold 23px "Segoe UI", Arial, sans-serif';
           ctx.fillText('ВОСХОД-3М', 128, 80);
+        } else if (bikeId === 'alpha') {
+          // Alpha RX: белая верхняя половинка с чёрным скосом, наклейкой RX и удлинённым чёрным низом
+          ctx.fillStyle = '#16181c';
+          ctx.fillRect(0, 0, 256, 160);
+          ctx.fillStyle = '#eef1f5';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(256, 0);
+          ctx.lineTo(256, 36);
+          ctx.lineTo(0, 56);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#f2f5f8';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = 'italic 900 40px "Segoe UI", Arial, sans-serif';
+          ctx.save();
+          ctx.translate(158, 68);
+          ctx.scale(1.0, 0.68);
+          ctx.fillText('RX', 0, 0);
+          ctx.restore();
+        } else if (bikeId === 'farmer') {
+          // Farmer: цельная крышка бардачка на всю нишу под седлом с жёлтой эмблемой Soul сверху
+          ctx.fillStyle = bgColor || '#1b46b8';
+          ctx.fillRect(0, 0, 256, 160);
+          ctx.fillStyle = 'rgba(0,0,0,0.12)';
+          ctx.fillRect(0, 62, 256, 3);
+          ctx.fillStyle = '#f5ca2e';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = 'italic 900 34px "Segoe UI", Arial, sans-serif';
+          ctx.save();
+          ctx.translate(128, 38);
+          ctx.scale(1.0, 0.85);
+          ctx.fillText('Soul', 0, 0);
+          ctx.restore();
+        } else if (bikeId === 'pilot') {
+          // ЗиД-50 Пилот: красный треугольный щиток со штампованной кромкой (фото 3)
+          ctx.fillStyle = bgColor || '#dd1c18';
+          ctx.fillRect(0, 0, 256, 160);
+          ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+          ctx.lineWidth = 7;
+          ctx.strokeRect(10, 10, 236, 140);
         }
         const t = new THREE.CanvasTexture(c);
         t.encoding = THREE.sRGBEncoding;
@@ -491,11 +612,135 @@
       },
 
       createDialFaceTexture: function (dialType, spec) {
-        const c = makeCanvas(256, 256);
+        const isAlpha = !!(spec && spec.id === 'alpha');
+        const isFarmer = !!(spec && spec.id === 'farmer');
+        const c = makeCanvas(512, 512);
         const ctx = c.getContext('2d');
+        ctx.scale(2, 2);
         const isRpm = dialType === 'rpm';
-        const isJawa = spec && spec.id === 'jawa';
-        const maxSpeed = isJawa ? 160 : 140;
+        const bid = spec && spec.id;
+        const isJawa = bid === 'jawa';
+        const maxSpeed = isJawa ? 160 : (isFarmer ? 120 : 140);
+
+        if (isAlpha || isFarmer) {
+          ctx.fillStyle = isAlpha ? '#17191c' : '#23262a';
+          ctx.fillRect(0, 0, 256, 256);
+          ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(128, 128, 120, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const startAng = isAlpha ? Math.PI * 1.00 : Math.PI * 0.84;
+          const endAng = isAlpha ? Math.PI * 2.20 : Math.PI * 2.16;
+          const span = endAng - startAng;
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          if (isRpm) {
+            for (let i = 0; i <= 24; i++) {
+              const val = i * 0.5;
+              const t = val / 12;
+              const a = startAng + t * span;
+              const isMajor = i % 2 === 0;
+              const inner = isMajor ? 88 : 98;
+              const isRed = isFarmer && val >= 8;
+              ctx.strokeStyle = isRed ? '#e63c32' : '#eef2f6';
+              ctx.lineWidth = isMajor ? 3.5 : 1.8;
+              ctx.beginPath();
+              ctx.moveTo(128 + Math.cos(a) * inner, 128 + Math.sin(a) * inner);
+              ctx.lineTo(128 + Math.cos(a) * 108, 128 + Math.sin(a) * 108);
+              ctx.stroke();
+              if (isMajor) {
+                ctx.font = 'bold 17px "Segoe UI", Arial, sans-serif';
+                ctx.fillStyle = isRed ? '#f04a3e' : '#eef2f6';
+                ctx.fillText(String(Math.round(val)), 128 + Math.cos(a) * 70, 128 + Math.sin(a) * 70);
+              }
+            }
+            ctx.fillStyle = '#d4dae0';
+            ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+            ctx.fillText('x1000r/min', 128, isAlpha ? 98 : 186);
+          } else if (isFarmer) {
+            for (let v = 0; v <= 120; v += 5) {
+              const t = v / 120;
+              const a = startAng + t * span;
+              const isMajor = v % 20 === 0;
+              const isMid = v % 10 === 0;
+              const inner = isMajor ? 84 : (isMid ? 92 : 98);
+              ctx.strokeStyle = '#eef2f6';
+              ctx.lineWidth = isMajor ? 3.8 : 2;
+              ctx.beginPath();
+              ctx.moveTo(128 + Math.cos(a) * inner, 128 + Math.sin(a) * inner);
+              ctx.lineTo(128 + Math.cos(a) * 108, 128 + Math.sin(a) * 108);
+              ctx.stroke();
+              if (isMajor && v > 0) {
+                ctx.font = 'bold 18px "Segoe UI", Arial, sans-serif';
+                ctx.fillStyle = '#eef2f6';
+                ctx.fillText(String(v), 128 + Math.cos(a) * 66, 128 + Math.sin(a) * 66);
+              }
+            }
+            // Механический одометр сверху и суточный снизу
+            ctx.fillStyle = '#111316';
+            ctx.fillRect(86, 86, 84, 20);
+            ctx.fillRect(101, 152, 54, 18);
+            ctx.fillStyle = '#cfd4d8';
+            ctx.fillRect(156, 86, 14, 20);
+            ctx.fillRect(142, 152, 13, 18);
+            ctx.fillStyle = '#e4e8ec';
+            ctx.font = 'bold 13px monospace';
+            ctx.fillText('0000', 120, 97);
+            ctx.fillText('00', 120, 162);
+            ctx.fillStyle = '#16181c';
+            ctx.fillText('0', 163, 97);
+            ctx.fillText('0', 148, 162);
+            ctx.fillStyle = '#d4dae0';
+            ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+            ctx.fillText('km/h', 128, 190);
+          } else {
+            // Alpha RX спидометр: шкала до 140 км/ч (шаг 20, красная зона с 100)
+            for (let v = 0; v <= 140; v += 5) {
+              const t = v / 140;
+              const a = startAng + t * span;
+              const isMajor = v % 20 === 0;
+              const isMid = v % 10 === 0;
+              const inner = isMajor ? 84 : (isMid ? 91 : 97);
+              const isRed = v >= 100;
+              ctx.strokeStyle = isRed ? '#e03e33' : '#e8ecf2';
+              ctx.lineWidth = isMajor ? 3.5 : (isMid ? 2.2 : 1.6);
+              ctx.beginPath();
+              ctx.moveTo(128 + Math.cos(a) * inner, 128 + Math.sin(a) * inner);
+              ctx.lineTo(128 + Math.cos(a) * 108, 128 + Math.sin(a) * 108);
+              ctx.stroke();
+              if (isMajor && v > 0) {
+                ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
+                ctx.fillStyle = isRed ? '#e34236' : '#eef2f6';
+                ctx.fillText(String(v), 128 + Math.cos(a) * 65, 128 + Math.sin(a) * 65);
+              }
+            }
+            ctx.fillStyle = '#101214';
+            ctx.fillRect(84, 96, 88, 20);
+            ctx.fillRect(99, 154, 58, 18);
+            ctx.fillStyle = '#cfd4d8';
+            ctx.fillRect(157, 96, 15, 20);
+            ctx.fillRect(143, 154, 14, 18);
+            ctx.fillStyle = '#e2e6ea';
+            ctx.font = 'bold 13px monospace';
+            ctx.fillText('0000', 120, 107);
+            ctx.fillText('00', 120, 164);
+            ctx.fillStyle = '#16181c';
+            ctx.fillText('0', 164, 107);
+            ctx.fillText('0', 150, 164);
+            ctx.fillStyle = '#d4dae0';
+            ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+            ctx.fillText('km/h', 128, 194);
+          }
+
+          const tCustom = new THREE.CanvasTexture(c);
+          tCustom.encoding = THREE.sRGBEncoding;
+          tCustom.anisotropy = aniso;
+          return tCustom;
+        }
 
         ctx.fillStyle = '#101316';
         ctx.fillRect(0, 0, 256, 256);
@@ -1022,8 +1267,16 @@
         dctx.lineWidth = 3;
         dctx.strokeRect(24, 24, 208, 208);
 
-        // Фирменная советская маркировка в верхней-средней части
-        const label = bikeId === 'ural' ? 'УРАЛ' : (bikeId === 'jawa' ? 'JAWA' : (bikeId === 'voskhod' ? 'ВОСХОД' : 'ИЖ'));
+        // Фирменная маркировка в верхней-средней части
+        const mudflapLabels = {
+          ural: 'УРАЛ',
+          jawa: 'JAWA',
+          voskhod: 'ВОСХОД',
+          alpha: 'ALPHA',
+          farmer: 'FARMER',
+          pilot: 'МИНСК'
+        };
+        const label = mudflapLabels[bikeId] || 'ИЖ';
         dctx.save();
         bctx.save();
         dctx.fillStyle = '#cfcac0';
@@ -1077,30 +1330,66 @@
         return { map, bumpMap };
       },
 
+      createReflectorTexture(baseHex = '#ffbe00', hiHex = '#fff176', loHex = '#d47400') {
+        const c = makeCanvas(128, 256);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = loHex;
+        ctx.fillRect(0, 0, 128, 256);
+
+        // Призматические грани катафота (ярко-жёлтые ромбики)
+        const cell = 16;
+        for (let y = 0; y < 256; y += cell) {
+          for (let x = 0; x < 128; x += cell) {
+            const odd = ((x / cell) + (y / cell)) % 2 === 0;
+            ctx.fillStyle = odd ? hiHex : baseHex;
+            ctx.beginPath();
+            ctx.moveTo(x + cell * 0.5, y + 1);
+            ctx.lineTo(x + cell - 1, y + cell * 0.5);
+            ctx.lineTo(x + cell * 0.5, y + cell - 1);
+            ctx.lineTo(x + 1, y + cell * 0.5);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        // Тёмный кант и светлый бликовый обод по периметру
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(5, 5, 118, 246);
+        ctx.strokeStyle = '#1d1a14';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(1, 1, 126, 254);
+
+        const t = new THREE.CanvasTexture(c);
+        t.encoding = THREE.sRGBEncoding;
+        t.anisotropy = aniso;
+        return t;
+      },
+
       createMudOverlayTexture() {
         const c = makeCanvas(256, 256);
         const ctx = c.getContext('2d');
         ctx.clearRect(0, 0, 256, 256);
 
-        // Крупные брызги сырой/сухой земли и песка (альфа-маска для загрязнения деталей)
-        for (let i = 0; i < 95; i++) {
+        // Крупные густые сгустки сырой земли и брызги (хорошо заметны на шинах, ободах и двигателе)
+        for (let i = 0; i < 160; i++) {
           const cx = rand() * 256;
           const cy = rand() * 256;
-          const rx = 5 + rand() * 18;
-          const ry = 4 + rand() * 14;
+          const rx = 6 + rand() * 22;
+          const ry = 5 + rand() * 17;
           const rot = rand() * Math.PI;
-          const dark = rand() > 0.45;
-          ctx.fillStyle = dark ? 'rgba(72, 53, 34, 0.72)' : 'rgba(116, 90, 60, 0.64)';
+          const dark = rand() > 0.42;
+          ctx.fillStyle = dark ? 'rgba(66, 46, 26, 0.88)' : 'rgba(122, 92, 54, 0.80)';
           ctx.beginPath();
           ctx.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2);
           ctx.fill();
         }
         // Мелкие точки-крапинки грязи
-        for (let i = 0; i < 650; i++) {
+        for (let i = 0; i < 950; i++) {
           const sx = rand() * 256;
           const sy = rand() * 256;
-          const r = 1 + rand() * 3.5;
-          ctx.fillStyle = rand() > 0.5 ? 'rgba(58, 42, 26, 0.85)' : 'rgba(138, 108, 72, 0.75)';
+          const r = 1.2 + rand() * 4.0;
+          ctx.fillStyle = rand() > 0.48 ? 'rgba(52, 36, 20, 0.92)' : 'rgba(146, 112, 68, 0.84)';
           ctx.beginPath();
           ctx.arc(sx, sy, r, 0, Math.PI * 2);
           ctx.fill();

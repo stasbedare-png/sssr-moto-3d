@@ -273,6 +273,9 @@
         } else if (x > -34 && x < -5.6 && z > -18 && z < 32) {
           surface = 'concrete';
           y = Math.max(y, 1.28);
+        } else if (x > 5.7 && x < 34 && z > -15 && z < 15) {
+          surface = 'concrete';
+          y = Math.max(y, 1.28);
         } else if (x > -64 && x < -20 && z > -158 && z < -114) {
           surface = 'asphalt';
         } else {
@@ -338,6 +341,7 @@
   }
 
   function getLocationName(x, z) {
+    if (Math.hypot(x - 20, z) < 17) return 'Мотосалон (Выбор техники)';
     if (Math.hypot(x, z - 5) < 75) return 'Гаражный кооператив';
     if (Math.hypot(x + 42, z + 135) < 42) return 'АЗС-76 (Заправка)';
     if (Math.hypot(x, z + 210) < 155) return 'Посёлок «Светлый Путь»';
@@ -547,13 +551,18 @@
     runway.receiveShadow = true;
     worldGroup.add(runway);
 
-    // Бетонная площадка у гаражей (слева от дороги)
+    // Бетонная площадка у гаражей (слева от дороги) и у Мотосалона (справа от дороги)
     const padGeo = new THREE.BoxGeometry(28, 0.25, 48);
     const padMat = new THREE.MeshStandardMaterial({ color: 0x5c5f62, roughness: 0.9 });
     const garagePad = new THREE.Mesh(padGeo, padMat);
     garagePad.position.set(-19.6, 1.15, 7);
     garagePad.receiveShadow = true;
     worldGroup.add(garagePad);
+
+    const showroomPad = new THREE.Mesh(new THREE.BoxGeometry(28.2, 0.25, 30), padMat);
+    showroomPad.position.set(19.8, 1.15, 0);
+    showroomPad.receiveShadow = true;
+    worldGroup.add(showroomPad);
 
     // 4. Мост через реку (x = 435, z от -14 до 76)
     const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x767a7e, roughness: 0.85 });
@@ -617,10 +626,11 @@
       return { mesh, base };
     }
 
-    // 5. Гаражный кооператив (слева от стартовой дороги, лицом на восток)
+    // 5. Гаражный кооператив (слева от стартовой дороги, лицом на восток — бокс №3 открыт как 3D-гараж тюнинга!)
     const metalMat = new THREE.MeshStandardMaterial({ map: textures.metal, roughness: 0.65, metalness: 0.35 });
     const darkDoorMat = new THREE.MeshStandardMaterial({ color: 0x35443e, roughness: 0.7, metalness: 0.3 });
     for (let i = 0; i < 5; i++) {
+      if (i === 2) continue;
       const gx = -24;
       const gz = -8 + i * 7.2;
       addBuildingBox(gx, gz, 7.5, 3.1, 6.2, metalMat, 0, 1.2);
@@ -642,8 +652,210 @@
     const poleR = poleL.clone();
     poleR.position.set(-17.5, 2.9, -12);
     worldGroup.add(poleL, poleR);
-    colliders.push({ type: 'circle', x: -21.5, z: -16, r: 0.25 });
-    colliders.push({ type: 'circle', x: -17.5, z: -12, r: 0.25 });
+    colliders.push({ type: 'circle', x: -21.5, z: -16, r: 0.34 });
+    colliders.push({ type: 'circle', x: -17.5, z: -12, r: 0.34 });
+
+    // 5А. Отдельное здание «МОТОСАЛОН» (стеклянный павильон выбора техники с подиумами)
+    function addShowroomBuilding(targetGroup, targetColliders, cx, cz, baseY) {
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0xcbd2da, roughness: 0.55 });
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xe6e3da, roughness: 0.8 });
+      const roofCreamMat = new THREE.MeshStandardMaterial({ color: 0xd8d3c4, roughness: 0.6 });
+      const trimBlueMat = new THREE.MeshStandardMaterial({ color: 0x194885, roughness: 0.45, metalness: 0.25 });
+      const trimRedMat = new THREE.MeshStandardMaterial({ color: 0xb82820, roughness: 0.5 });
+      const steelColMat = new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.45, metalness: 0.65 });
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: 0x9bd2f5,
+        transparent: true,
+        opacity: 0.26,
+        roughness: 0.12,
+        metalness: 0.35
+      });
+      const podMat = new THREE.MeshStandardMaterial({ color: 0xf1f4f8, roughness: 0.38, metalness: 0.2 });
+      const podGlowMat = new THREE.MeshBasicMaterial({ color: 0x4da6ff });
+
+      const addBox = (lx, ly, lz, w, h, d, mat, cast = true) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(cx + lx, baseY + ly, cz + lz);
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        targetGroup.add(m);
+        return m;
+      };
+
+      // Плитка зала и цоколь
+      addBox(0.3, 0.10, 0, 10.6, 0.22, 21.4, floorMat, false);
+      // Задняя стена, тёмная контрастная стена-витрина за техникой и боковые крылья
+      addBox(4.8, 2.65, 0, 0.6, 5.2, 21.0, wallMat);
+      addBox(4.42, 1.55, 0, 0.18, 2.7, 18.8, new THREE.MeshStandardMaterial({ color: 0x24303e, roughness: 0.72 }));
+      addBox(0.2, 2.65, -10.2, 9.8, 5.2, 0.6, wallMat);
+      addBox(0.2, 2.65, 10.2, 9.8, 5.2, 0.6, wallMat);
+
+      // Панорамная остеклённая витрина со стальными стойками (лицом к -X)
+      for (const mz of [-9.9, -6.6, -2.6, 2.6, 6.6, 9.9]) {
+        addBox(-4.25, 2.65, mz, 0.24, 5.2, 0.24, steelColMat);
+      }
+      addBox(-4.25, 4.95, 0, 0.28, 0.5, 20.4, steelColMat);
+      addBox(-4.25, 0.36, -6.2, 0.22, 0.72, 7.6, trimBlueMat);
+      addBox(-4.25, 0.36, 6.2, 0.22, 0.72, 7.6, trimBlueMat);
+      addBox(-4.25, 2.65, -6.2, 0.08, 4.1, 7.4, glassMat, false);
+      addBox(-4.25, 2.65, 6.2, 0.08, 4.1, 7.4, glassMat, false);
+      addBox(-4.25, 4.25, 0, 0.08, 1.1, 5.0, glassMat, false);
+
+      // Выступающий козырёк-навес и фирменная облицовка
+      addBox(-0.6, 5.45, 0, 12.6, 0.58, 22.4, roofCreamMat);
+      addBox(-0.6, 5.82, 0, 12.7, 0.26, 22.5, trimBlueMat);
+      addBox(-0.6, 6.02, 0, 12.75, 0.14, 22.55, trimRedMat);
+
+      // Две колонны навеса по краям площадки
+      for (const pz of [-9.6, 9.6]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 5.2, 10), steelColMat);
+        col.position.set(cx - 6.2, baseY + 2.6, cz + pz);
+        col.castShadow = true;
+        targetGroup.add(col);
+        targetColliders.push({ type: 'circle', x: cx - 6.2, z: cz + pz, r: 0.45 });
+      }
+
+      // Большая фасадная вывеска «МОТОСАЛОН» (ниже верхней панели HUD при виде от входа)
+      const signMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 1.75, 11.2),
+        new THREE.MeshStandardMaterial({
+          map: textures.createSignTexture('МОТОСАЛОН', '#163f73', '#ffffff', 'ВЫБОР МОТОЦИКЛОВ И МОПЕДОВ')
+        })
+      );
+      signMesh.position.set(cx - 5.5, baseY + 6.45, cz);
+      targetGroup.add(signMesh);
+
+      // 3 выставочных подиума с подсветкой внутри зала
+      const podiumSpots = [];
+      for (const pz of [-5.4, 0, 5.4]) {
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.72, 0.24, 24), podMat);
+        plinth.position.set(cx + 0.5, baseY + 0.22, cz + pz);
+        plinth.receiveShadow = true;
+        const glowRing = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.045, 8, 28), podGlowMat);
+        glowRing.rotation.x = Math.PI / 2;
+        glowRing.position.set(cx + 0.5, baseY + 0.33, cz + pz);
+        targetGroup.add(plinth, glowRing);
+        podiumSpots.push({
+          x: cx + 0.5,
+          y: baseY + 0.34,
+          z: cz + pz,
+          rotY: pz === 0 ? -Math.PI * 0.5 : (pz < 0 ? -Math.PI * 0.62 : -Math.PI * 0.38)
+        });
+      }
+
+      // Внутренний светильник павильона для ночи
+      const hallLight = new THREE.PointLight(0xdceeff, 0, 26, 1.4);
+      hallLight.position.set(cx - 1.2, baseY + 4.4, cz);
+      targetGroup.add(hallLight);
+      nightLights.push(hallLight);
+
+      // Коллайдер зала павильона
+      targetColliders.push({
+        type: 'box',
+        minX: cx - 4.5,
+        maxX: cx + 5.2,
+        minZ: cz - 10.6,
+        maxZ: cz + 10.6
+      });
+
+      return podiumSpots;
+    }
+
+    const sovietShowroomSpots = addShowroomBuilding(worldGroup, colliders, 23.0, 0, 1.28);
+
+    // 5Б. Открытый заездной 3D-ГАРАЖ (Тюнинг, покраска, установка деталей, обслуживание)
+    function addTuningGarageBuilding(targetGroup, targetColliders, cx, cz, baseY) {
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0x4b525a, roughness: 0.78 });
+      const innerWallMat = new THREE.MeshStandardMaterial({ color: 0x727980, roughness: 0.82 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f363d, roughness: 0.65, metalness: 0.35 });
+      const trimGreenMat = new THREE.MeshStandardMaterial({ color: 0x22684c, roughness: 0.48, metalness: 0.25 });
+      const steelMat2 = new THREE.MeshStandardMaterial({ color: 0x242a30, roughness: 0.42, metalness: 0.65 });
+      const floorConcreteMat = new THREE.MeshStandardMaterial({ color: 0x52575e, roughness: 0.85 });
+      const epoxyPadMat = new THREE.MeshStandardMaterial({ color: 0x2e353d, roughness: 0.45, metalness: 0.15 });
+      const stripeYellowMat = new THREE.MeshStandardMaterial({ color: 0xe6a82e, roughness: 0.55 });
+      const redToolMat = new THREE.MeshStandardMaterial({ color: 0xb82820, roughness: 0.4, metalness: 0.3 });
+      const tirePropMat = new THREE.MeshStandardMaterial({ color: 0x18191c, roughness: 0.9 });
+
+      const addGBox = (lx, ly, lz, w, h, d, mat, cast = true) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(cx + lx, baseY + ly, cz + lz);
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        targetGroup.add(m);
+        return m;
+      };
+
+      // Гладкий пол внутри бокса и заездной пандус-площадка (+X открыто!)
+      addGBox(0.3, 0.02, 0, 10.6, 0.05, 6.8, floorConcreteMat, false);
+      addGBox(0.15, 0.048, 0, 4.4, 0.02, 3.1, epoxyPadMat, false);
+      // Жёлтая разметка сервисного подъёмника
+      addGBox(0.15, 0.056, -1.52, 4.4, 0.01, 0.08, stripeYellowMat, false);
+      addGBox(0.15, 0.056, 1.52, 4.4, 0.01, 0.08, stripeYellowMat, false);
+
+      // Три несущие стены (задняя и две боковые; передняя полностью открыта для заезда!)
+      addGBox(-4.1, 1.95, 0, 0.36, 3.9, 6.6, wallMat);
+      addGBox(-3.90, 1.95, 0, 0.08, 3.7, 6.2, innerWallMat, false);
+      addGBox(0, 1.95, -3.15, 8.4, 3.9, 0.34, wallMat);
+      addGBox(0, 1.95, 3.15, 8.4, 3.9, 0.34, wallMat);
+
+      // Крыша с козырьком, балками и поднятыми вверх рольставнями на въезде
+      addGBox(0.2, 4.02, 0, 9.2, 0.28, 7.0, roofMat);
+      addGBox(4.35, 3.85, 0, 0.85, 0.38, 7.05, trimGreenMat);
+      for (const sz of [-2.85, 2.85]) {
+        addGBox(4.15, 1.95, sz, 0.36, 3.9, 0.62, steelMat2);
+      }
+      addGBox(4.15, 3.45, 0, 0.38, 0.72, 5.2, steelMat2);
+      // Вал поднятой рулонной двери над проёмом (высота проёма 3.1м)
+      const shutterDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 5.1, 12), steelMat2);
+      shutterDrum.rotation.x = Math.PI / 2;
+      shutterDrum.position.set(cx + 3.85, baseY + 3.22, cz);
+      targetGroup.add(shutterDrum);
+
+      // Вывеска над въездом «ГАРАЖ • ТЮНИНГ»
+      const gSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.26, 1.15, 5.2),
+        new THREE.MeshStandardMaterial({
+          map: textures.createSignTexture('ГАРАЖ • ТЮНИНГ', '#184232', '#f7f2e4', 'ДЕТАЛИ • ПОКРАСКА • РЕМОНТ')
+        })
+      );
+      gSign.position.set(cx + 4.78, baseY + 4.35, cz);
+      targetGroup.add(gSign);
+
+      // Внутренний антураж мастерской (верстак, красная тележка с инструментом, компрессор, покрышки)
+      addGBox(-3.35, 0.48, -1.65, 0.85, 0.92, 2.1, steelMat2);
+      addGBox(-3.35, 0.96, -1.65, 0.90, 0.06, 2.15, new THREE.MeshStandardMaterial({ color: 0x8f6b47, roughness: 0.8 }));
+      addGBox(-3.45, 0.56, 1.45, 0.65, 1.08, 1.05, redToolMat);
+      addGBox(-3.20, 1.65, -0.1, 0.08, 1.1, 2.4, steelMat2);
+      const compTank = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.82, 12), redToolMat);
+      compTank.rotation.x = Math.PI / 2;
+      compTank.position.set(-2.95 + cx, baseY + 0.34, cz + 2.38);
+      targetGroup.add(compTank);
+
+      for (let ti = 0; ti < 3; ti++) {
+        const spare = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.11, 8, 16), tirePropMat);
+        spare.rotation.x = Math.PI / 2;
+        spare.position.set(cx - 1.6, baseY + 0.14 + ti * 0.22, cz - 2.42);
+        targetGroup.add(spare);
+      }
+
+      // Яркие потолочные лампы дневного света внутри гаража (освещают байк при тюнинге)
+      const lampBarMat = new THREE.MeshBasicMaterial({ color: 0xfff3d9 });
+      for (const lx of [-1.2, 1.5]) {
+        addGBox(lx, 3.78, 0, 1.35, 0.06, 0.22, lampBarMat, false);
+      }
+      const bayLight = new THREE.PointLight(0xffe9c7, 1.35, 18, 1.3);
+      bayLight.position.set(cx + 0.3, baseY + 3.45, cz);
+      targetGroup.add(bayLight);
+
+      // Коллайдеры ТОЛЬКО для задней и боковых стен — въезд (+X) полностью свободен!
+      targetColliders.push(
+        { type: 'box', minX: cx - 4.45, maxX: cx - 3.75, minZ: cz - 3.45, maxZ: cz + 3.45 },
+        { type: 'box', minX: cx - 4.45, maxX: cx + 4.45, minZ: cz - 3.45, maxZ: cz - 2.85 },
+        { type: 'box', minX: cx - 4.45, maxX: cx + 4.45, minZ: cz + 2.85, maxZ: cz + 3.45 }
+      );
+    }
+
+    addTuningGarageBuilding(worldGroup, colliders, -24.5, 6.4, 1.24);
 
     // 6. Посёлок «Светлый Путь»
     const panelMat = new THREE.MeshStandardMaterial({
@@ -864,7 +1076,7 @@
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), bulbMat);
       bulb.position.set(lx + (lx < 0 ? 1.1 : -1.1), ly + 5.95, lz);
       worldGroup.add(post, arm, bulb);
-      colliders.push({ type: 'circle', x: lx, z: lz, r: 0.25 });
+      colliders.push({ type: 'circle', x: lx, z: lz, r: 0.38 });
 
       if (i % 2 === 0) {
         const ptLight = new THREE.PointLight(0xffb454, 0, 32, 1.6);
@@ -1176,8 +1388,8 @@
       const pR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 8), testSignPostMat);
       pR.position.set(x + Math.cos(rotY || 0) * 1.9, 1.6, z - Math.sin(rotY || 0) * 1.9);
       testGroup.add(sign, pL, pR);
-      testColliders.push({ type: 'circle', x: pL.position.x, z: pL.position.z, r: 0.24 });
-      testColliders.push({ type: 'circle', x: pR.position.x, z: pR.position.z, r: 0.24 });
+      testColliders.push({ type: 'circle', x: pL.position.x, z: pL.position.z, r: 0.34 });
+      testColliders.push({ type: 'circle', x: pR.position.x, z: pR.position.z, r: 0.34 });
     }
 
     // Разметочные серые полосы-коридоры на полигоне
@@ -1339,8 +1551,11 @@
       const mp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.6, 6), testSignPostMat);
       mp.position.set(-7.6, 0.8, mz);
       testGroup.add(mSign, mp);
-      testColliders.push({ type: 'circle', x: -7.6, z: mz, r: 0.22 });
+      testColliders.push({ type: 'circle', x: -7.6, z: mz, r: 0.34 });
     }
+
+    const testShowroomSpots = addShowroomBuilding(testGroup, testColliders, 26.5, 12.0, 0.0);
+    addTuningGarageBuilding(testGroup, testColliders, -24.5, 14.0, 0.0);
 
     // Приводим видимость карт в соответствие с начальным режимом
     worldGroup.visible = (mapMode === 'soviet');
@@ -1409,6 +1624,7 @@
 
     function getActiveLocationName(x, z) {
       if (mapMode === 'test') {
+        if (Math.hypot(x - 22, z - 12) < 17) return 'Полигон: Мотосалон (Выбор техники)';
         if (x > -20 && x < -10 && z < -12 && z > -190) return 'Полигон: Гребёнка и бугры';
         if (x > -37 && x < -27 && z < -14 && z > -180) return 'Полигон: Стол и длинные волны';
         if (x > 10 && x < 20 && z < -14 && z > -175) return 'Полигон: Волны и 3D-кочки';
@@ -1451,17 +1667,19 @@
       return { x: pt.x, y: info.y, z: pt.z };
     });
 
-    // Светящиеся наземные маркеры зон обслуживания (АЗС №76 и ГСК «Сигнал»)
-    function createServiceMarker(id, label, x, z, radius, colorHex) {
-      const g = getGroundInfo(x, z, ramps);
-      const baseY = g.y + 0.04;
+    // Светящиеся наземные маркеры зон обслуживания (АЗС №76, ГСК «Сигнал», Мотосалон)
+    function createServiceMarker(id, label, x, z, radius, colorHex, targetGroup, terrainGetter, opts) {
+      const o = opts || {};
+      const g = (terrainGetter || getGroundInfo)(x, z, ramps);
+      const baseY = o.baseY !== undefined ? o.baseY : (g.y + 0.04);
+      const beaconHeight = o.beaconHeight || 0.95;
       const ringMat = new THREE.MeshBasicMaterial({
         color: colorHex,
         transparent: true,
         opacity: 0.65,
         side: THREE.DoubleSide
       });
-      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(2.1, 2.75, 28), ringMat);
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(o.innerR || 2.1, o.outerR || 2.75, 28), ringMat);
       ringMesh.rotation.x = -Math.PI / 2;
       ringMesh.position.set(x, baseY, z);
 
@@ -1471,7 +1689,7 @@
         opacity: 0.20,
         side: THREE.DoubleSide
       });
-      const padMesh = new THREE.Mesh(new THREE.CircleGeometry(2.05, 28), innerMat);
+      const padMesh = new THREE.Mesh(new THREE.CircleGeometry((o.innerR || 2.1) - 0.05, 28), innerMat);
       padMesh.rotation.x = -Math.PI / 2;
       padMesh.position.set(x, baseY - 0.005, z);
 
@@ -1479,15 +1697,21 @@
         new THREE.TorusGeometry(0.65, 0.08, 8, 20),
         new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.88 })
       );
-      beaconMesh.position.set(x, baseY + 1.0, z);
+      beaconMesh.position.set(x, baseY + beaconHeight, z);
 
-      worldGroup.add(ringMesh, padMesh, beaconMesh);
-      return { id, label, x, z, radius, baseY, ringMesh, beaconMesh };
+      (targetGroup || worldGroup).add(ringMesh, padMesh, beaconMesh);
+      return { id, label, x, z, radius, baseY, beaconHeight, ringMesh, beaconMesh };
     }
 
-    const serviceZones = [
-      createServiceMarker('azs', 'АЗС-76', -42, -131.5, 6.2, 0xf2a830),
-      createServiceMarker('garage', 'ГСК «Сигнал»', -14.5, 6, 7.2, 0x3ce69c)
+    const sovietServiceZones = [
+      createServiceMarker('azs', 'АЗС-76', -42, -131.5, 6.2, 0xf2a830, worldGroup, getGroundInfo),
+      createServiceMarker('garage', '3D Гараж', -23.5, 6.4, 5.2, 0x3ce69c, worldGroup, getGroundInfo, { baseY: 1.31, beaconHeight: 2.35, innerR: 1.45, outerR: 1.95 }),
+      createServiceMarker('showroom', 'Мотосалон', 13.5, 0, 6.4, 0x4da6ff, worldGroup, getGroundInfo)
+    ];
+
+    const testServiceZones = [
+      createServiceMarker('garage', '3D Гараж', -23.5, 14.0, 5.2, 0x3ce69c, testGroup, getTestGroundInfo, { baseY: 0.07, beaconHeight: 2.35, innerR: 1.45, outerR: 1.95 }),
+      createServiceMarker('showroom', 'Мотосалон', 17.0, 12.0, 6.4, 0x4da6ff, testGroup, getTestGroundInfo)
     ];
 
     const worldApi = {
@@ -1499,7 +1723,12 @@
       indRoad,
       nightLights,
       emissiveMats,
-      serviceZones,
+      worldGroup,
+      testGroup,
+      showroomDisplay: {
+        soviet: sovietShowroomSpots,
+        test: testShowroomSpots
+      },
       testFeatures,
       testRamps,
       sovietRamps,
@@ -1528,6 +1757,10 @@
       raceCheckpoints: {
         enumerable: true,
         get: () => (mapMode === 'test' ? testCheckpoints : sovietCheckpoints)
+      },
+      serviceZones: {
+        enumerable: true,
+        get: () => (mapMode === 'test' ? testServiceZones : sovietServiceZones)
       }
     });
 

@@ -218,7 +218,8 @@
         this.remoteSpots.push({ spot, tgt });
       }
 
-      this.rigPool = { izh: [], ural: [], jawa: [], voskhod: [] };
+      this.rigPool = { izh: [], ural: [], jawa: [], voskhod: [], alpha: [], farmer: [], pilot: [] };
+      this.walkerPool = [];
       this.peers = new Map();
 
       this.onStatusChange = null;
@@ -229,8 +230,8 @@
       this.onEnvSync = null;
       this._lastEnvInfo = { timeMode: 'day', weatherMode: 'clear' };
 
-      // 48-байтный компактный бинарный буфер состояния
-      this._txBuf = new ArrayBuffer(48);
+      // 64-байтный компактный бинарный буфер состояния (обратно совместим с 48 байтами)
+      this._txBuf = new ArrayBuffer(64);
       this._txView = new DataView(this._txBuf);
     }
 
@@ -328,6 +329,25 @@
       if (bucket) bucket.push(rig);
     }
 
+    _acquireWalkerRig() {
+      let w = this.walkerPool.pop();
+      if (!w && window.SovietMoto.createWalkerRig) {
+        w = window.SovietMoto.createWalkerRig(this.textures, null);
+        this.scene.add(w.root);
+      }
+      if (w) {
+        w.root.visible = false;
+        w.setFirstPerson(false);
+      }
+      return w || null;
+    }
+
+    _releaseWalkerRig(w) {
+      if (!w) return;
+      w.root.visible = false;
+      this.walkerPool.push(w);
+    }
+
     _turnOffRemoteSpots() {
       for (let i = 0; i < this.remoteSpots.length; i++) {
         this.remoteSpots[i].spot.intensity = 0;
@@ -360,16 +380,19 @@
         dustTimer: Math.random() * 0.06,
         walkPhase: 0,
         rig: null,
+        walkerRig: null,
         nameTag: createNameTagSprite(m.name || `Игрок ${pid + 1}`),
         cur: {
           x: 0, y: 0, z: 12,
           yaw: 0, pitch: 0, lean: 0, steer: 0,
           speed: 0, wheelSpin: 0, frontComp: 0, rearComp: 0, sideComp: 0, driftSlip: 0,
           rpmNorm: 0.14, throttleTwist: 0, footDownBlend: 1, dirt: 0,
-          pushBlend: 0, fallBlend: 0,
+          pushBlend: 0, fallBlend: 0, kickstandBlend: 0,
           oilMl: 33, cpgHealth: 100,
           headlightOn: true, braking: false, engineRunning: false,
           fallen: false, pushMode: false, fallDir: 1,
+          onFoot: false, wgrounded: true,
+          wx: 0, wy: 0, wz: 12, wyaw: 0, wspeed: 0, wphase: 0,
           gear: 0, surface: 'test_grid'
         }
       };
@@ -388,7 +411,9 @@
         peer.nameTag.tex.dispose();
       }
       this._releaseRig(peer.rig);
+      this._releaseWalkerRig(peer.walkerRig);
       peer.rig = null;
+      peer.walkerRig = null;
       this.peers.delete(pid);
     }
 
@@ -410,6 +435,13 @@
         this._releaseRig(peer.rig);
         peer.rig = this._acquireRig(peer.bikeId);
       }
+      if (!peer.walkerRig) {
+        peer.walkerRig = this._acquireWalkerRig();
+      }
+      if (peer.walkerRig) {
+        peer.walkerRig.setFirstPerson(false);
+        peer.walkerRig.applyAppearance(peer.riderConfig);
+      }
       const rig = peer.rig;
       if (!rig) return;
       rig.setFirstPerson(false);
@@ -417,7 +449,7 @@
       if (rig.setSidecarEnabled) {
         rig.setSidecarEnabled(rig.spec.hasSidecar ? peer.uralHasSidecar : false);
       }
-      if (peer.nameTag.sprite.parent !== rig.root) {
+      if (peer.nameTag.sprite.parent !== rig.root && peer.nameTag.sprite.parent !== (peer.walkerRig && peer.walkerRig.root)) {
         rig.root.add(peer.nameTag.sprite);
       }
       peer.nameTag.setText(peer.name);
@@ -955,7 +987,10 @@
         (((clamp(physics.gear, -1, 4) + 2) & 0x7) << 5);
 
       const surfIdx = SURFACE_INDEX[physics.surface] !== undefined ? SURFACE_INDEX[physics.surface] : 0;
-      const shiftBits = (surfIdx & 0x0f) | ((((clamp(physics.shiftDir || 0, -1, 1) + 1) & 0x03)) << 4);
+      const shiftBits =
+        (surfIdx & 0x0f) |
+        ((((clamp(physics.shiftDir || 0, -1, 1) + 1) & 0x03)) << 4) |
+        (((physics.turnSignal || 0) & 0x03) << 6);
 
       const leanToSend = physics.totalRoll !== undefined ? physics.totalRoll : physics.leanAngle;
       const v = this._txView;
@@ -987,9 +1022,20 @@
         (physics.throttleTwist > 0.04 ? 1 : 0) |
         (physics.fallen ? 2 : 0) |
         (physics.pushMode ? 4 : 0) |
-        (physics.fallDir < 0 ? 8 : 0);
+        (physics.fallDir < 0 ? 8 : 0) |
+        (physics.onFoot ? 16 : 0) |
+        (physics.walkerGrounded !== false ? 32 : 0);
       v.setUint8(46, extraBits);
       v.setUint8(47, Math.max(0, Math.min(255, Math.round(clamp(physics.sideComp || 0, -0.1, 0.1) * 1000) + 128)));
+      v.setFloat32(48, physics.walkerPos ? physics.walkerPos.x : physics.pos.x, true);
+      v.setFloat32(52, physics.walkerPos ? physics.walkerPos.y : physics.pos.y, true);
+      v.setFloat32(56, physics.walkerPos ? physics.walkerPos.z : physics.pos.z, true);
+      let wYaw = physics.walkerYaw || 0;
+      while (wYaw > Math.PI) wYaw -= Math.PI * 2;
+      while (wYaw < -Math.PI) wYaw += Math.PI * 2;
+      v.setInt16(60, Math.round(clamp(wYaw, -Math.PI, Math.PI) * 4000), true);
+      v.setUint8(62, Math.round(clamp(physics.walkerSpeed || 0, 0, 12) * 20));
+      v.setUint8(63, Math.round(clamp01(physics.kickstandBlend || 0) * 255));
 
       if (this.transport === 'ws' && this.ws && this.ws.readyState === 1) {
         if (this.ws.bufferedAmount < 65536) {
@@ -1030,6 +1076,7 @@
         gear: ((flags >> 5) & 0x7) - 2,
         surface: SURFACES[shiftBits & 0x0f] || 'asphalt',
         shiftDir: ((shiftBits >> 4) & 0x03) - 1,
+        turnSignal: (shiftBits >> 6) & 0x03,
         x: v.getFloat32(4, true),
         y: v.getFloat32(8, true),
         z: v.getFloat32(12, true),
@@ -1053,7 +1100,15 @@
         fallen: buf.byteLength >= 47 ? !!(v.getUint8(46) & 2) : false,
         pushMode: buf.byteLength >= 47 ? !!(v.getUint8(46) & 4) : false,
         fallDir: (buf.byteLength >= 47 && (v.getUint8(46) & 8)) ? -1 : 1,
-        sideComp: buf.byteLength >= 48 ? ((v.getUint8(47) - 128) / 1000) : 0
+        onFoot: buf.byteLength >= 47 ? !!(v.getUint8(46) & 16) : false,
+        wgrounded: buf.byteLength >= 47 ? !!(v.getUint8(46) & 32) : true,
+        sideComp: buf.byteLength >= 48 ? ((v.getUint8(47) - 128) / 1000) : 0,
+        wx: buf.byteLength >= 60 ? v.getFloat32(48, true) : v.getFloat32(4, true),
+        wy: buf.byteLength >= 60 ? v.getFloat32(52, true) : v.getFloat32(8, true),
+        wz: buf.byteLength >= 60 ? v.getFloat32(56, true) : v.getFloat32(12, true),
+        wyaw: buf.byteLength >= 64 ? (v.getInt16(60, true) / 4000) : v.getFloat32(16, true),
+        wspeed: buf.byteLength >= 64 ? (v.getUint8(62) / 20) : 0,
+        kickstandBlend: buf.byteLength >= 64 ? (v.getUint8(63) / 255) : 0
       };
 
       peer.uralHasSidecar = snap.uralHasSidecar;
@@ -1149,8 +1204,17 @@
         fallen: !!b.fallen,
         pushMode: !!b.pushMode,
         fallDir: b.fallDir || 1,
+        onFoot: !!b.onFoot,
+        wgrounded: b.wgrounded !== false,
+        wx: lerp(a.wx, b.wx, u),
+        wy: lerp(a.wy, b.wy, u),
+        wz: lerp(a.wz, b.wz, u),
+        wyaw: lerpAngle(a.wyaw, b.wyaw, u),
+        wspeed: lerp(a.wspeed || 0, b.wspeed || 0, u),
+        kickstandBlend: lerp(a.kickstandBlend || 0, b.kickstandBlend || 0, u),
         gear: b.gear,
-        surface: b.surface
+        surface: b.surface,
+        turnSignal: b.turnSignal || 0
       };
     }
 
@@ -1158,10 +1222,12 @@
     // ЕЖЕКАДРОВОЕ ОБНОВЛЕНИЕ ВСЕХ ИГРОКОВ, СВЕТА ФАР, ДЫМА И ЗВУКОВ
     // -------------------------------------------------------------------------
     update(dt, physics, headlightOn, braking, isNight, worldMapMode) {
-      this._lastLocalPos.copy(physics.pos);
+      const localPos = physics.onFoot ? physics.walkerPos : physics.pos;
+      this._lastLocalPos.copy(localPos);
 
       if (this.isConnected()) {
         const animBusy =
+          physics.onFoot ||
           physics.kickTimer > 0 ||
           physics.shiftTimer > 0 ||
           physics.fallen ||
@@ -1170,8 +1236,10 @@
           physics.pushBlend > 0.02 ||
           (physics.footDownBlend > 0.02 && physics.footDownBlend < 0.98) ||
           physics.rpmNorm > 0.19;
-        const isIdle = !animBusy && Math.abs(physics.speed) < 0.05 && Math.abs(physics.steerAngle) < 0.01 && physics.throttleTwist < 0.02;
-        const interval = isIdle ? 0.36 : 0.045; // ~22 Гц при езде и анимациях!
+        const isIdle = physics.onFoot
+          ? (Math.abs(physics.walkerSpeed) < 0.08 && physics.walkerGrounded)
+          : (!animBusy && Math.abs(physics.speed) < 0.05 && Math.abs(physics.steerAngle) < 0.01 && physics.throttleTwist < 0.02);
+        const interval = isIdle ? 0.36 : 0.045; // ~22 Гц при езде, ходьбе и анимациях!
         this.sendAccum += dt;
         if (this.sendAccum >= interval) {
           this.sendAccum = 0;
@@ -1194,12 +1262,14 @@
 
         if (!this.isConnected() || !peer.hasState || !sameMap) {
           rig.root.visible = false;
+          if (peer.walkerRig) peer.walkerRig.root.visible = false;
           continue;
         }
 
         const sample = this._samplePeerSnapshots(peer, dt);
         if (!sample) {
           rig.root.visible = false;
+          if (peer.walkerRig) peer.walkerRig.root.visible = false;
           continue;
         }
 
@@ -1248,14 +1318,33 @@
         cur.fallen = !!sample.fallen;
         cur.pushMode = !!sample.pushMode;
         cur.fallDir = sample.fallDir || 1;
+        cur.onFoot = !!sample.onFoot;
+        cur.wgrounded = sample.wgrounded !== false;
+        cur.kickstandBlend = lerp(cur.kickstandBlend || 0, sample.kickstandBlend || 0, Math.min(1, dt * 10));
+        const wJump = Math.hypot((sample.wx || 0) - cur.wx, (sample.wz || 0) - cur.wz);
+        if (wJump > 10) {
+          cur.wx = sample.wx; cur.wy = sample.wy; cur.wz = sample.wz; cur.wyaw = sample.wyaw;
+        } else {
+          cur.wx = lerp(cur.wx, sample.wx, posSm);
+          cur.wy = lerp(cur.wy, sample.wy, posSm);
+          cur.wz = lerp(cur.wz, sample.wz, posSm);
+          cur.wyaw = lerpAngle(cur.wyaw, sample.wyaw, posSm);
+        }
+        cur.wspeed = lerp(cur.wspeed || 0, sample.wspeed || 0, posSm);
+        if (cur.onFoot && cur.wspeed > 0.25 && cur.wgrounded) {
+          cur.wphase += cur.wspeed * (cur.wspeed > 3.1 ? 3.55 : 4.65) * dt;
+        } else if (!cur.onFoot || cur.wspeed <= 0.25) {
+          cur.wphase = 0;
+        }
         cur.gear = sample.gear;
         cur.surface = sample.surface;
+        cur.turnSignal = sample.turnSignal || 0;
 
         if (cur.pushMode && Math.abs(cur.speed) > 0.12) peer.walkPhase += cur.speed * 4.4 * dt;
         else if (cur.speed < -0.25) peer.walkPhase += Math.abs(cur.speed) * 4.5 * dt;
         else peer.walkPhase = 0;
 
-        const distToMe = Math.hypot(cur.x - physics.pos.x, cur.z - physics.pos.z);
+        const distToMe = Math.hypot(cur.x - localPos.x, cur.z - localPos.z);
 
         // Локальная 60-FPS анимация кикстартера и переключения передач
         let kickProgress = 0;
@@ -1286,6 +1375,7 @@
         if (rig.sidecarWheel) rig.sidecarWheel.rotation.x = cur.wheelSpin;
 
         if (rig.updateSuspension) rig.updateSuspension(cur.frontComp, cur.rearComp, cur.sideComp);
+        if (rig.setKickstand) rig.setKickstand(cur.onFoot ? (cur.kickstandBlend || 1) : 0);
         if (rig.setSidecarEnabled) rig.setSidecarEnabled(rig.spec.hasSidecar ? peer.uralHasSidecar : false);
         if (rig.setDirtLevel) rig.setDirtLevel(cur.dirt);
         if (rig.updateThrottle) rig.updateThrottle(cur.throttleTwist);
@@ -1294,7 +1384,8 @@
         if (rig.updateShiftControls) rig.updateShiftControls(shiftProgress, peer.shiftDir, clutchPull);
         if (rig.updateKickstarter) rig.updateKickstarter(kickProgress);
 
-        if (rig.updateRiderPose) {
+        if (rig.riderGroup) rig.riderGroup.visible = !cur.onFoot;
+        if (!cur.onFoot && rig.updateRiderPose) {
           rig.updateRiderPose(cur.steer, cur.lean, cur.speed, dt, false, {
             standBlend: cur.footDownBlend,
             pushBlend: cur.pushBlend,
@@ -1308,6 +1399,22 @@
             pitchAngle: cur.pitch
           });
         }
+        if (peer.walkerRig) {
+          if (cur.onFoot) {
+            peer.walkerRig.root.visible = true;
+            peer.walkerRig.root.position.set(cur.wx, cur.wy, cur.wz);
+            peer.walkerRig.root.rotation.set(0, cur.wyaw, 0);
+            peer.walkerRig.updateWalkPose(cur.wspeed, cur.wphase, 0, cur.wgrounded, 0, 0, dt);
+            if (peer.nameTag.sprite.parent !== peer.walkerRig.root) {
+              peer.walkerRig.root.add(peer.nameTag.sprite);
+            }
+          } else {
+            peer.walkerRig.root.visible = false;
+            if (peer.nameTag.sprite.parent !== rig.root) {
+              rig.root.add(peer.nameTag.sprite);
+            }
+          }
+        }
         if (rig.updateMudflaps) {
           rig.updateMudflaps(cur.speed, dt, cur.surface, cur.engineRunning ? cur.rpmNorm : 0);
         }
@@ -1316,6 +1423,11 @@
         }
 
         rig.tailLightMat.emissiveIntensity = cur.braking ? 2.4 : 0.75;
+        if (rig.setTurnSignals) {
+          const tSig = cur.turnSignal || 0;
+          const blinkOn = tSig !== 0 && (Math.floor(performance.now() / 320) % 2 === 0);
+          rig.setTurnSignals(blinkOn && (tSig === 1 || tSig === 3), blinkOn && (tSig === 2 || tSig === 3));
+        }
         if (rig.setHeadlightState) {
           rig.setHeadlightState(cur.headlightOn, isNight);
         } else {
@@ -1472,9 +1584,9 @@
         if (!peer.hasState || peer.mapMode !== worldMapMode) continue;
         arr.push({
           pid: peer.pid,
-          x: peer.cur.x,
-          z: peer.cur.z,
-          yaw: peer.cur.yaw,
+          x: peer.cur.onFoot ? peer.cur.wx : peer.cur.x,
+          z: peer.cur.onFoot ? peer.cur.wz : peer.cur.z,
+          yaw: peer.cur.onFoot ? peer.cur.wyaw : peer.cur.yaw,
           name: peer.name
         });
       }
@@ -1491,6 +1603,13 @@
           z: peer.cur.z,
           r: (peer.bikeId === 'ural' && peer.uralHasSidecar) ? 0.95 : 0.64
         });
+        if (peer.cur.onFoot) {
+          arr.push({
+            x: peer.cur.wx,
+            z: peer.cur.wz,
+            r: 0.36
+          });
+        }
       }
       return arr.length > 0 ? arr : null;
     }

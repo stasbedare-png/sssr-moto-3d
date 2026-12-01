@@ -4,6 +4,7 @@
   class ParticleSystem {
     constructor(scene) {
       this.particles = [];
+      this._initSkidPools(scene);
       const maxP = 520;
       const geo = new THREE.DodecahedronGeometry(0.22, 0);
       for (let i = 0; i < maxP; i++) {
@@ -80,6 +81,245 @@
           p.mat.opacity = p.baseOpacity * (1 - t);
         }
       }
+      this._updateSkids(dt);
+    }
+
+    _updateSkids(dt) {
+      this.skidTime += dt;
+      this._updateSkidPool(this.darkSkids);
+      this._updateSkidPool(this.mudSkids);
+    }
+
+    _updateSkidPool(pool) {
+      if (!pool) return;
+      pool.uniforms.uTime.value = this.skidTime;
+      if (pool.activeCount <= 0) {
+        pool.mesh.visible = false;
+        return;
+      }
+      while (pool.activeCount > 0) {
+        const age = this.skidTime - pool.bornTimes[pool.tail];
+        if (age < pool.maxLife) break;
+        pool.tail = (pool.tail + 1) % this.maxSkidQuads;
+        pool.activeCount--;
+      }
+      if (pool.activeCount <= 0) {
+        pool.mesh.visible = false;
+        pool.geo.setDrawRange(0, 0);
+        return;
+      }
+      pool.mesh.visible = true;
+      if (pool.cursor > pool.tail) {
+        pool.geo.setDrawRange(pool.tail * 6, (pool.cursor - pool.tail) * 6);
+      } else {
+        pool.geo.setDrawRange(0, this.maxSkidQuads * 6);
+      }
+    }
+
+    _initSkidPools(scene) {
+      this.maxSkidQuads = 520;
+      this.maxSkids = this.maxSkidQuads;
+      this.darkSkidCursor = 0;
+      this.mudSkidCursor = 0;
+      this.skidTime = 0;
+
+      const makeSkidRibbonTex = (rgb, grooveRgb) => {
+        const c = document.createElement('canvas');
+        c.width = 32;
+        c.height = 4;
+        const ctx = c.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 32, 0);
+        grad.addColorStop(0.0, `rgba(${rgb}, 0)`);
+        grad.addColorStop(0.16, `rgba(${rgb}, 0.72)`);
+        grad.addColorStop(0.32, `rgba(${rgb}, 0.94)`);
+        grad.addColorStop(0.68, `rgba(${rgb}, 0.94)`);
+        grad.addColorStop(0.84, `rgba(${rgb}, 0.72)`);
+        grad.addColorStop(1.0, `rgba(${rgb}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 32, 4);
+        ctx.fillStyle = `rgba(${grooveRgb}, 0.42)`;
+        ctx.fillRect(10, 0, 2, 4);
+        ctx.fillRect(20, 0, 2, 4);
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.needsUpdate = true;
+        return tex;
+      };
+
+      const skidVertShader = `
+        attribute float aBornAt;
+        uniform float uTime;
+        varying vec2 vUv;
+        varying float vAge;
+        varying float vViewDist;
+        void main() {
+          vUv = uv;
+          vAge = uTime - aBornAt;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDist = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `;
+
+      const skidFragShader = `
+        uniform sampler2D uMap;
+        uniform float uOpacity;
+        uniform float uMaxLife;
+        varying vec2 vUv;
+        varying float vAge;
+        varying float vViewDist;
+        void main() {
+          if (vAge < 0.0 || vAge >= uMaxLife) discard;
+          vec4 tex = texture2D(uMap, vUv);
+          float lifeFrac = clamp((vAge - uMaxLife * 0.55) / (uMaxLife * 0.45), 0.0, 1.0);
+          float timeFade = 1.0 - smoothstep(0.0, 1.0, lifeFrac);
+          float distFade = 1.0 - smoothstep(105.0, 195.0, vViewDist);
+          float a = tex.a * uOpacity * timeFade * distFade;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(tex.rgb, a);
+        }
+      `;
+
+      const makeSkidRibbon = (rgb, grooveRgb, opacity, maxLife) => {
+        const vCount = this.maxSkidQuads * 4;
+        const posArr = new Float32Array(vCount * 3);
+        const bornArr = new Float32Array(vCount);
+        const uvArr = new Float32Array(vCount * 2);
+        const idxArr = new Uint16Array(this.maxSkidQuads * 6);
+        const bornTimes = new Float32Array(this.maxSkidQuads);
+
+        for (let q = 0; q < this.maxSkidQuads; q++) {
+          bornTimes[q] = -9999.0;
+          const vb = q * 4;
+          for (let k = 0; k < 4; k++) {
+            posArr[(vb + k) * 3 + 1] = -999;
+            bornArr[vb + k] = -9999.0;
+          }
+          uvArr[vb * 2 + 0] = 0; uvArr[vb * 2 + 1] = 0;
+          uvArr[(vb + 1) * 2 + 0] = 1; uvArr[(vb + 1) * 2 + 1] = 0;
+          uvArr[(vb + 2) * 2 + 0] = 0; uvArr[(vb + 2) * 2 + 1] = 1;
+          uvArr[(vb + 3) * 2 + 0] = 1; uvArr[(vb + 3) * 2 + 1] = 1;
+
+          const ib = q * 6;
+          idxArr[ib + 0] = vb;
+          idxArr[ib + 1] = vb + 1;
+          idxArr[ib + 2] = vb + 2;
+          idxArr[ib + 3] = vb + 1;
+          idxArr[ib + 4] = vb + 3;
+          idxArr[ib + 5] = vb + 2;
+        }
+
+        const geo = new THREE.BufferGeometry();
+        const posAttr = new THREE.BufferAttribute(posArr, 3);
+        const bornAttr = new THREE.BufferAttribute(bornArr, 1);
+        posAttr.setUsage(THREE.DynamicDrawUsage);
+        bornAttr.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('position', posAttr);
+        geo.setAttribute('aBornAt', bornAttr);
+        geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+        geo.setDrawRange(0, 0);
+
+        const uniforms = {
+          uMap: { value: makeSkidRibbonTex(rgb, grooveRgb) },
+          uTime: { value: 0 },
+          uOpacity: { value: opacity },
+          uMaxLife: { value: maxLife }
+        };
+        const mat = new THREE.ShaderMaterial({
+          uniforms,
+          vertexShader: skidVertShader,
+          fragmentShader: skidFragShader,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+        mesh.renderOrder = 1;
+        scene.add(mesh);
+        return {
+          mesh,
+          geo,
+          uniforms,
+          posArr,
+          posAttr,
+          bornArr,
+          bornAttr,
+          bornTimes,
+          maxLife,
+          cursor: 0,
+          tail: 0,
+          activeCount: 0
+        };
+      };
+
+      this.darkSkids = makeSkidRibbon('14, 15, 18', '4, 5, 7', 0.72, 22.0);
+      this.mudSkids = makeSkidRibbon('68, 45, 24', '36, 22, 10', 0.74, 16.0);
+    }
+
+    addSkidQuad(l0x, l0y, l0z, r0x, r0y, r0z, l1x, l1y, l1z, r1x, r1y, r1z, isDirt = false) {
+      const pool = isDirt ? this.mudSkids : this.darkSkids;
+      if (!pool) return;
+      const q = pool.cursor;
+      const b = q * 12;
+      const arr = pool.posArr;
+      arr[b + 0] = l0x; arr[b + 1] = l0y; arr[b + 2] = l0z;
+      arr[b + 3] = r0x; arr[b + 4] = r0y; arr[b + 5] = r0z;
+      arr[b + 6] = l1x; arr[b + 7] = l1y; arr[b + 8] = l1z;
+      arr[b + 9] = r1x; arr[b + 10] = r1y; arr[b + 11] = r1z;
+
+      const bb = q * 4;
+      const now = this.skidTime;
+      pool.bornArr[bb + 0] = now;
+      pool.bornArr[bb + 1] = now;
+      pool.bornArr[bb + 2] = now;
+      pool.bornArr[bb + 3] = now;
+      pool.bornTimes[q] = now;
+
+      pool.posAttr.needsUpdate = true;
+      pool.bornAttr.needsUpdate = true;
+
+      if (pool.activeCount < this.maxSkidQuads) {
+        pool.activeCount++;
+      } else {
+        pool.tail = (pool.tail + 1) % this.maxSkidQuads;
+      }
+      pool.cursor = (q + 1) % this.maxSkidQuads;
+      pool.mesh.visible = true;
+      if (pool.cursor > pool.tail) {
+        pool.geo.setDrawRange(pool.tail * 6, (pool.cursor - pool.tail) * 6);
+      } else {
+        pool.geo.setDrawRange(0, this.maxSkidQuads * 6);
+      }
+
+      if (isDirt) {
+        this.mudSkidCursor = pool.cursor;
+      } else {
+        this.darkSkidCursor = pool.cursor;
+      }
+    }
+
+    addSkidMark(x, y, z, yaw, isDirt = false, length = 0.44) {
+      const halfL = Math.max(0.15, length * 0.5);
+      const halfW = isDirt ? 0.088 : 0.072;
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const sy = y + 0.018;
+      this.addSkidQuad(
+        x - fwdX * halfL + rightX * halfW, sy, z - fwdZ * halfL + rightZ * halfW,
+        x - fwdX * halfL - rightX * halfW, sy, z - fwdZ * halfL - rightZ * halfW,
+        x + fwdX * halfL + rightX * halfW, sy, z + fwdZ * halfL + rightZ * halfW,
+        x + fwdX * halfL - rightX * halfW, sy, z + fwdZ * halfL - rightZ * halfW,
+        isDirt
+      );
     }
   }
 
@@ -108,6 +348,26 @@
       this.wheelieDriveTimer = 0;
       this.wheelieCooldown = 0;
       this.wheelSpin = 0;
+      this.rearWheelSpin = 0;
+      this.wheelSpinNorm = 0;
+      this.isBurnout = false;
+      this.burnoutYawPhase = 0;
+      this.spinSmokeTimer = 0;
+      this.skidTimer = 0;
+      this.skidChainActive = false;
+      this.skidHasEdge = false;
+      this.skidSpotDone = false;
+      this.skidLastLoose = false;
+      this.skidStillTime = 0;
+      this.skidLastX = 0;
+      this.skidLastY = 0;
+      this.skidLastZ = 0;
+      this.skidL0x = 0;
+      this.skidL0y = 0;
+      this.skidL0z = 0;
+      this.skidR0x = 0;
+      this.skidR0y = 0;
+      this.skidR0z = 0;
       this.rpmNorm = 0.14;
       this.gear = 0;
       this.airborne = false;
@@ -131,6 +391,8 @@
       this.shiftCooldown = 0;
       this.engineStarted = false;
       this.engineRunning = false;
+      this.ignitionOn = false;
+      this.ignitionBlend = 0;
       this.kickTimer = 0;
       this.kickDuration = 0.88;
       this.kickFired = false;
@@ -152,6 +414,25 @@
       this.fallDir = 1;
       this.fallRoll = 0;
 
+      this.turnSignal = 0; // 0: выкл, 1: левый, 2: правый, 3: аварийка
+      this.turnBlinkTimer = 0;
+      this.turnFlashOn = false;
+
+      // Пеший режим и откидная боковая подножка
+      this.onFoot = false;
+      this.kickstandBlend = 0;
+      this.walkerPos = new THREE.Vector3(0, 0, 12);
+      this.walkerVelX = 0;
+      this.walkerVelZ = 0;
+      this.walkerVelY = 0;
+      this.walkerYaw = 0;
+      this.walkerSpeed = 0;
+      this.walkerWalkPhase = 0;
+      this.walkerGrounded = true;
+      this.walkerSurface = 'test_grid';
+      this.walkerStepAccum = 0;
+      this.walkerJumpHeld = false;
+
       this.bikeSpec = window.SovietMoto.BIKE_SPECS[0];
       this.bikeStates = {};
       this.heatSmokeTimer = 0;
@@ -162,12 +443,30 @@
       this.onCrash = null;
       this.onRecover = null;
       this.onPushStart = null;
+      this.onIgnitionOff = null;
       this.seizeNotified = false;
       this.emptyNotified = false;
     }
 
     setWeather(mode) {
       this.weatherMode = mode || 'clear';
+    }
+
+    toggleTurnSignal(mode) {
+      if (!this.ignitionOn) {
+        this.turnSignal = 0;
+        this.turnFlashOn = false;
+        this.turnBlinkTimer = 0;
+        return 0;
+      }
+      const m = mode === 1 ? 1 : (mode === 2 ? 2 : (mode === 3 ? 3 : 0));
+      this.turnSignal = (this.turnSignal === m) ? 0 : m;
+      this.turnBlinkTimer = 0;
+      this.turnFlashOn = this.turnSignal !== 0;
+      if (this.audio && this.audio.playTurnTick) {
+        this.audio.playTurnTick(this.turnSignal !== 0);
+      }
+      return this.turnSignal;
     }
 
     triggerFall(dir, severity, stallEngine) {
@@ -216,17 +515,75 @@
     getBikeState(bikeId) {
       const id = bikeId || this.bikeSpec.id;
       if (!this.bikeStates[id]) {
+        const spec = (window.SovietMoto.BIKE_SPECS || []).find((b) => b.id === id) || this.bikeSpec;
         this.bikeStates[id] = {
           fuel: 100,
           oilMl: 33,       // 33 мл масла на 1 л (~1:30 — советская норма для 2Т)
           cpgHealth: 100,
-          dirt: 0
+          dirt: 0,
+          tuning: {
+            engineStage: 0,
+            carbStage: 0,
+            exhaustType: 'stock',
+            gearing: 'stock',
+            suspensionStage: 0,
+            tireType: 'road',
+            windshield: 'none',
+            headlightType: 'stock',
+            topCase: false,
+            auxLight: false,
+            crashBars: !!(spec && spec.hasCrashBars)
+          }
         };
       }
       if (this.bikeStates[id].dirt === undefined) {
         this.bikeStates[id].dirt = 0;
       }
+      if (!this.bikeStates[id].tuning) {
+        const spec = (window.SovietMoto.BIKE_SPECS || []).find((b) => b.id === id) || this.bikeSpec;
+        this.bikeStates[id].tuning = {
+          engineStage: 0,
+          carbStage: 0,
+          exhaustType: 'stock',
+          gearing: 'stock',
+          suspensionStage: 0,
+          tireType: 'road',
+          windshield: 'none',
+          headlightType: 'stock',
+          topCase: false,
+          auxLight: false,
+          crashBars: !!(spec && spec.hasCrashBars)
+        };
+      }
       return this.bikeStates[id];
+    }
+
+    setBikeTuning(patch, bikeId) {
+      const st = this.getBikeState(bikeId);
+      Object.assign(st.tuning, patch || {});
+      return st.tuning;
+    }
+
+    setIgnition(on) {
+      const next = !!on;
+      if (this.ignitionOn === next) return this.ignitionOn;
+      this.ignitionOn = next;
+      if (!next) {
+        this.engineStarted = false;
+        this.engineRunning = false;
+        this.kickAttempts = 0;
+        this.turnSignal = 0;
+        this.turnFlashOn = false;
+        this.turnBlinkTimer = 0;
+      }
+      if (this.audio && this.audio.playIgnitionKey) {
+        this.audio.playIgnitionKey(next);
+      }
+      return this.ignitionOn;
+    }
+
+    toggleIgnition() {
+      return this.setIgnition(!this.ignitionOn);
     }
 
     isSidecarActive(spec) {
@@ -288,6 +645,8 @@
       this.kickAttempts = 0;
       if (Math.abs(this.speed) < 1.5) {
         this.engineStarted = false;
+        this.engineRunning = false;
+        this.ignitionOn = false;
         this.kickTimer = 0;
       }
       this.audio.setProfile(spec.audioProfile);
@@ -315,6 +674,9 @@
         }
         return true;
       }
+      if (!this.ignitionOn && this.onIgnitionOff) {
+        this.onIgnitionOff();
+      }
       return this.triggerKickstart();
     }
 
@@ -338,6 +700,14 @@
       this.wheelieAngle = 0;
       this.wheelieDriveTimer = 0;
       this.wheelieCooldown = 0;
+      this.wheelSpin = 0;
+      this.rearWheelSpin = 0;
+      this.wheelSpinNorm = 0;
+      this.isBurnout = false;
+      this.skidChainActive = false;
+      this.skidHasEdge = false;
+      this.skidSpotDone = false;
+      this.skidStillTime = 0;
       this.airborne = false;
       this.airTime = 0;
       this.lastClimbSlope = 0;
@@ -364,6 +734,94 @@
       this.fallBlend = 0;
       this.fallTimer = 0;
       this.fallRoll = 0;
+
+      this.onFoot = false;
+      this.kickstandBlend = 0;
+      this.walkerPos.set(x, g.y, z);
+      this.walkerVelX = 0;
+      this.walkerVelZ = 0;
+      this.walkerVelY = 0;
+      this.walkerYaw = yaw || 0;
+      this.walkerSpeed = 0;
+      this.walkerWalkPhase = 0;
+      this.walkerGrounded = true;
+      this.walkerSurface = g.surface;
+      this.walkerStepAccum = 0;
+      this.walkerJumpHeld = false;
+    }
+
+    /** Stops the motorcycle, deploys kickstand, and spawns the rider alongside on foot. */
+    dismount() {
+      if (this.onFoot) return { ok: true };
+      if (this.airborne) return { ok: false, reason: 'airborne' };
+      if (Math.abs(this.speed) > 4.2) return { ok: false, reason: 'fast' };
+
+      if (this.fallen) {
+        this.recoverFromFall();
+      }
+      this.speed = 0;
+      this.pushMode = false;
+      this.pushBlend = 0;
+      this.kickTimer = 0;
+
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const tryOffsets = [
+        [-0.78, -0.05],
+        [0.78, -0.05],
+        [-0.55, 0.85],
+        [0, 1.35]
+      ];
+      let bestX = this.pos.x - rightX * 0.78 - fwdX * 0.05;
+      let bestZ = this.pos.z - rightZ * 0.78 - fwdZ * 0.05;
+      for (let i = 0; i < tryOffsets.length; i++) {
+        const candX = this.pos.x + rightX * tryOffsets[i][0] + fwdX * tryOffsets[i][1];
+        const candZ = this.pos.z + rightZ * tryOffsets[i][0] + fwdZ * tryOffsets[i][1];
+        if (!this._isPointBlocked(candX, candZ, 0.34)) {
+          bestX = candX;
+          bestZ = candZ;
+          break;
+        }
+      }
+
+      const wg = this.world.getGroundInfo(bestX, bestZ);
+      this.onFoot = true;
+      this.walkerPos.set(bestX, wg.y, bestZ);
+      this.walkerYaw = this.yaw;
+      this.walkerVelX = 0;
+      this.walkerVelZ = 0;
+      this.walkerVelY = 0;
+      this.walkerSpeed = 0;
+      this.walkerWalkPhase = 0;
+      this.walkerGrounded = true;
+      this.walkerSurface = wg.surface;
+      this.walkerStepAccum = 0;
+      this.walkerJumpHeld = false;
+      this.audio.playShift();
+      return { ok: true };
+    }
+
+    /** Returns the walking rider onto the parked motorcycle when close enough (or forced). */
+    mountBike(force) {
+      if (!this.onFoot) return { ok: true };
+      const dist = Math.hypot(this.walkerPos.x - this.pos.x, this.walkerPos.z - this.pos.z);
+      if (!force && dist > 3.8) {
+        return { ok: false, reason: 'far', dist };
+      }
+      this.onFoot = false;
+      this.walkerVelX = 0;
+      this.walkerVelZ = 0;
+      this.walkerVelY = 0;
+      this.walkerSpeed = 0;
+      this.footDownBlend = 1.0;
+      this.audio.playShift();
+      return { ok: true };
+    }
+
+    toggleOnFoot() {
+      return this.onFoot ? this.mountBike(false) : this.dismount();
     }
 
     recoverToRoad() {
@@ -386,35 +844,60 @@
       this.teleport(best.x, best.z, yaw);
     }
 
-    update(dt, input, bikeRig, trafficObstacles, remoteColliders) {
+    update(dt, input, bikeRig, trafficObstacles, remoteColliders, camViewYaw) {
       const spec = this.bikeSpec;
       const hasSidecar = this.isSidecarActive(spec);
-      const effectiveMaxSpeed = (spec.id === 'ural' && !hasSidecar) ? (spec.maxSpeed + 12) : spec.maxSpeed;
+
+      if (this.onFoot) {
+        this._updateOnFoot(dt, input, bikeRig, spec, hasSidecar, trafficObstacles, remoteColliders, camViewYaw);
+        return;
+      }
+
+      this.kickstandBlend += (0 - this.kickstandBlend) * Math.min(1, dt * 11);
+      this.ignitionBlend += ((this.ignitionOn ? 1 : 0) - this.ignitionBlend) * Math.min(1, dt * 14);
+      const st = this.getBikeState();
+      const tune = st.tuning || {};
+      const engSpeedMul = tune.engineStage === 2 ? 1.24 : (tune.engineStage === 1 ? 1.12 : 1.0);
+      const engAccelMul = tune.engineStage === 2 ? 1.32 : (tune.engineStage === 1 ? 1.16 : 1.0);
+      const carbSpeedMul = tune.carbStage === 1 ? 1.05 : 1.0;
+      const carbAccelMul = tune.carbStage === 1 ? 1.14 : 1.0;
+      const exhSpeedMul = tune.exhaustType === 'sport' ? 1.07 : 1.0;
+      const exhAccelMul = tune.exhaustType === 'sport' ? 1.10 : 1.0;
+      const gearSpeedMul = tune.gearing === 'speed' ? 1.14 : (tune.gearing === 'torque' ? 0.92 : 1.0);
+      const gearAccelMul = tune.gearing === 'torque' ? 1.22 : (tune.gearing === 'speed' ? 0.92 : 1.0);
+
+      const baseMaxSpeed = (spec.id === 'ural' && !hasSidecar) ? (spec.maxSpeed + 12) : spec.maxSpeed;
+      const effectiveMaxSpeed = baseMaxSpeed * engSpeedMul * carbSpeedMul * exhSpeedMul * gearSpeedMul;
       const maxSpeedMs = effectiveMaxSpeed / 3.6;
       const effectiveTurnSpeed = (spec.id === 'ural' && !hasSidecar) ? 2.05 : spec.turnSpeed;
-      const effectiveAccel = (spec.id === 'ural' && !hasSidecar) ? (spec.accel * 1.24) : spec.accel;
+      const baseAccel = (spec.id === 'ural' && !hasSidecar) ? (spec.accel * 1.24) : spec.accel;
+      const effectiveAccel = baseAccel * engAccelMul * carbAccelMul * exhAccelMul * gearAccelMul;
       const effectiveMaxLean = (spec.id === 'ural' && !hasSidecar) ? 0.52 : spec.maxLean;
+      const effectiveOffroadGrip = tune.tireType === 'offroad'
+        ? Math.min(1.0, spec.offroadGrip + 0.16)
+        : (tune.tireType === 'slick' ? Math.max(0.55, spec.offroadGrip - 0.12) : spec.offroadGrip);
+      const tireRoadGripMul = tune.tireType === 'slick' ? 1.08 : (tune.tireType === 'offroad' ? 0.96 : 1.0);
 
       // Определение покрытия под мотоциклом
       const groundNow = this.world.getGroundInfo(this.pos.x, this.pos.z);
       this.surface = groundNow.surface;
 
       // Сцепление и сопротивление поверхности
-      let surfGrip = 1.0;
+      let surfGrip = tireRoadGripMul;
       let surfDrag = 0.45;
       let speedCapMul = 1.0;
       if (this.surface === 'dirt') {
-        surfGrip = 0.85;
+        surfGrip = 0.85 * (tune.tireType === 'offroad' ? 1.14 : 1.0);
         surfDrag = 0.72;
-        speedCapMul = 0.92;
+        speedCapMul = tune.tireType === 'offroad' ? 0.98 : 0.92;
       } else if (this.surface === 'grass') {
-        surfGrip = spec.offroadGrip;
-        surfDrag = 1.15 - spec.offroadGrip * 0.45;
-        speedCapMul = 0.65 + spec.offroadGrip * 0.25;
+        surfGrip = effectiveOffroadGrip;
+        surfDrag = 1.15 - effectiveOffroadGrip * 0.45;
+        speedCapMul = 0.65 + effectiveOffroadGrip * 0.25;
       } else if (this.surface === 'sand') {
-        surfGrip = 0.76 * spec.offroadGrip;
+        surfGrip = 0.76 * effectiveOffroadGrip;
         surfDrag = 1.35;
-        speedCapMul = 0.68;
+        speedCapMul = tune.tireType === 'offroad' ? 0.78 : 0.68;
       } else if (this.surface === 'water') {
         surfGrip = 0.55;
         surfDrag = 3.8;
@@ -422,15 +905,14 @@
       }
       if (this.weatherMode === 'rain') {
         if (this.surface === 'asphalt' || this.surface === 'concrete' || this.surface === 'test_grid' || this.surface === 'wood') {
-          surfGrip *= 0.84;
+          surfGrip *= (tune.tireType === 'slick' ? 0.72 : 0.84);
           surfDrag += 0.08;
         } else if (this.surface === 'dirt' || this.surface === 'grass') {
-          surfGrip *= 0.82;
+          surfGrip *= (tune.tireType === 'slick' ? 0.68 : 0.82);
           surfDrag += 0.22;
         }
       }
 
-      const st = this.getBikeState();
       const isTwoStroke = !!spec.twoStroke;
       const hasFuel = st.fuel > 0.05;
       const cpgAlive = !isTwoStroke || st.cpgHealth > 0.5;
@@ -485,7 +967,7 @@
           this.kickFired = true;
           this.velY -= 0.85;
           this.pitchVel -= 0.55;
-          if (hasFuel && cpgAlive) {
+          if (hasFuel && cpgAlive && this.ignitionOn) {
             // При изношенной ЦПГ (<90%) мотор схватив не с первого раза — тем больше ударов киком нужно, чем ниже ресурс!
             const reqKicks = (!isTwoStroke || st.cpgHealth >= 90)
               ? 1
@@ -533,12 +1015,14 @@
               this.onSeize();
             } else if (!hasFuel && this.onEmptyFuel) {
               this.onEmptyFuel();
+            } else if (!this.ignitionOn && this.onIgnitionOff) {
+              this.onIgnitionOff();
             }
           }
         }
       }
 
-      const engineRunning = this.engineStarted && hasFuel && cpgAlive && !this.fallen;
+      const engineRunning = this.ignitionOn && this.engineStarted && hasFuel && cpgAlive && !this.fallen;
       this.engineRunning = engineRunning;
 
       const throttle = (engineRunning && !this.fallen && (this.kickTimer === 0 || kickProgress >= 0.74))
@@ -547,10 +1031,11 @@
       const brake = rawBrake;
       const handbrake = this.fallen ? 0 : (input.space ? 1 : 0);
       const boost = (input.shift && engineRunning && throttle > 0) ? 1 : 0;
+      const throttleAmt = throttle > 0 ? (boost ? 1.0 : 0.50) : 0;
       const steerIn = this.fallen ? 0 : steerInRaw;
 
-      // Поворот ручки газа: W -> ~75% газа, W + Shift (форсаж) -> 100% газа
-      const targetTwist = throttle > 0 ? (boost ? 1.0 : 0.75) : 0;
+      // Поворот ручки газа: W -> 50% газа, W + Shift (форсаж) -> 100% газа
+      const targetTwist = throttleAmt;
       this.throttleTwist += (targetTwist - this.throttleTwist) * Math.min(1, dt * 13);
 
       // Толкание мотоцикла вручную и расход топлива / ЦПГ
@@ -562,7 +1047,7 @@
       // Расход топлива и износ ЦПГ (при нехватке масла у 2Т мотоциклов!)
       let powerMul = 1.0;
       if (engineRunning) {
-        const fuelBurn = (0.04 + rawThrottle * 0.22 + (boost ? 0.18 : 0)) * dt;
+        const fuelBurn = (0.04 + throttleAmt * 0.40) * dt;
         st.fuel = Math.max(0, st.fuel - fuelBurn);
 
         if (isTwoStroke) {
@@ -577,7 +1062,7 @@
           // Износ ЦПГ при недоливе масла (< 25 мл на 1 л бензина)
           if (st.oilMl < 25) {
             const starvation = (25 - st.oilMl) / 20; // 0..1
-            const load = 0.25 + rawThrottle * 0.75 + (boost ? 0.70 : 0) + this.rpmNorm * 0.45;
+            const load = 0.25 + throttleAmt * 1.45 + this.rpmNorm * 0.45;
             st.cpgHealth = Math.max(0, st.cpgHealth - starvation * load * 3.6 * dt);
             if (st.cpgHealth <= 0.5 && !this.seizeNotified) {
               st.cpgHealth = 0;
@@ -607,7 +1092,27 @@
         st.dirt = Math.max(0, st.dirt - dt * 0.14);
       }
 
-      // Разгон и торможение (W = ~75% газа, W + Shift = 100% форсаж; или пешее толкание при пустом баке/клине)
+      // Разгон и торможение (W = 50% газа, W + Shift = 100% полный газ; или пешее толкание при пустом баке/клине)
+      const isLooseSurf = (
+        this.surface === 'dirt' ||
+        this.surface === 'grass' ||
+        this.surface === 'sand' ||
+        this.surface === 'water'
+      );
+      const burnoutInput = (
+        !this.airborne &&
+        !this.fallen &&
+        !this.pushMode &&
+        engineRunning &&
+        this.rearGrounded &&
+        throttle > 0 &&
+        (brake > 0 || handbrake > 0) &&
+        this.speed < 4.5 &&
+        this.speed > -1.0
+      );
+      this.isBurnout = burnoutInput;
+
+      let targetWheelSpin = 0;
       const spdBefore = this.speed;
       if (!this.airborne) {
         if (this.fallen) {
@@ -616,23 +1121,41 @@
           const targetPushSpeed = rawThrottle > 0 ? 1.85 : (brake > 0 ? -1.35 : 0);
           this.speed += (targetPushSpeed - this.speed) * Math.min(1, dt * 6.5);
         } else {
-          const effMax = maxSpeedMs * speedCapMul * (boost ? 1.08 : 0.90) * (engineRunning ? powerMul : 1.0);
-          if (throttle > 0 && this.rearGrounded) {
-            const speedRatio = Math.max(0, this.speed / Math.max(2, effMax));
-            const torqueCurve = Math.max(0.18, 1.12 - speedRatio * 0.88);
-            const boostMul = boost ? 1.24 : 0.85;
-            this.speed += effectiveAccel * 0.55 * torqueCurve * boostMul * surfGrip * powerMul * dt;
-          }
-          if (brake > 0) {
-            if (this.speed > 0.6) {
-              this.speed -= 24.0 * surfGrip * dt;
-            } else {
-              // Задний ход ногами (до -9 км/ч)
-              this.speed = Math.max(-2.6, this.speed - 6.5 * dt);
+          const effMax = maxSpeedMs * speedCapMul * (boost ? 1.0 : 0.50) * (engineRunning ? powerMul : 1.0);
+          if (burnoutInput) {
+            // Бернаут на месте/малом ходу: передний тормоз удерживает мотоцикл, заднее колесо дымит
+            const holdDecel = brake > 0 ? 22.0 : 12.0;
+            this.speed = Math.max(0, this.speed - holdDecel * dt);
+            targetWheelSpin = (brake > 0 ? 0.98 : 0.90) * (0.60 + throttleAmt * 0.40);
+          } else {
+            if (throttle > 0 && this.rearGrounded) {
+              const speedRatio = Math.max(0, this.speed / Math.max(2, effMax));
+              const torqueCurve = Math.max(0.18, 1.12 - speedRatio * 0.88);
+              const boostMul = throttleAmt;
+              const launchWindow = Math.max(0, 1.0 - Math.max(0, this.speed) / Math.max(8, effMax * 0.48));
+              const powerFactor = (effectiveAccel / 11.5) * powerMul * (throttleAmt * throttleAmt * 1.52);
+              const gripThreshold = surfGrip * (tune.tireType === 'slick' && isLooseSurf ? 0.62 : 1.0);
+              const demand = powerFactor * (0.42 + launchWindow * 0.88);
+              targetWheelSpin = Math.max(0, Math.min(1, (demand - gripThreshold * 1.02) / 0.68));
+              const hookup = 1.0 - Math.max(this.wheelSpinNorm, targetWheelSpin * 0.5) * 0.28;
+              this.speed += effectiveAccel * 0.68 * torqueCurve * boostMul * surfGrip * powerMul * hookup * dt;
             }
-          }
-          if (handbrake > 0 && this.speed > 1.5) {
-            this.speed -= 13.0 * dt;
+            if (brake > 0) {
+              if (this.speed > 0.6) {
+                this.speed -= 24.0 * surfGrip * dt;
+              } else if (throttle === 0) {
+                // Задний ход ногами (до -9 км/ч) только при отпущенном газе
+                this.speed = Math.max(-2.6, this.speed - 6.5 * dt);
+              }
+            }
+            if (handbrake > 0 && this.speed > 1.5) {
+              this.speed -= 13.0 * dt;
+              if (Math.abs(steerIn) > 0 && this.speed > 4.0) {
+                targetWheelSpin = Math.max(targetWheelSpin, 0.52);
+              } else if (this.speed > 6.0) {
+                targetWheelSpin = Math.max(targetWheelSpin, 0.36);
+              }
+            }
           }
 
           // Естественное торможение двигателем и воздухом
@@ -654,14 +1177,24 @@
       const targetSteer = steerIn * (0.54 - Math.min(0.20, speedKmh / 420));
       this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, dt * 11);
 
+      const spinRate = targetWheelSpin > this.wheelSpinNorm ? 10.0 : 6.0;
+      this.wheelSpinNorm += (targetWheelSpin - this.wheelSpinNorm) * Math.min(1, dt * spinRate);
+      if (this.wheelSpinNorm > 0.12 && throttle > 0) {
+        this.burnoutYawPhase += dt * (7.5 + this.wheelSpinNorm * 6.0);
+      }
+
       if (!this.airborne) {
+        const burnoutPivot = this.isBurnout ? 0.52 : 0;
         const turnFactor = this.pushMode
           ? Math.min(1, Math.abs(this.speed) / 0.9)
-          : Math.min(1, Math.abs(this.speed) / 3.5);
+          : Math.max(burnoutPivot, Math.min(1, Math.abs(this.speed) / 3.5));
         const speedDamp = 1.0 / (1.0 + Math.abs(this.speed) * 0.035);
-        const driftTurn = handbrake ? 1.45 : 1.0;
-        const dirSign = this.speed >= -0.05 ? 1 : -1;
-        this.yaw += steerIn * effectiveTurnSpeed * turnFactor * speedDamp * driftTurn * dirSign * dt;
+        const driftTurn = handbrake ? 1.45 : (this.wheelSpinNorm > 0.28 && !this.isBurnout ? 1.18 : 1.0);
+        const dirSign = (this.isBurnout || this.speed >= -0.05) ? 1 : -1;
+        const slipWiggle = (!this.isBurnout && this.wheelSpinNorm > 0.35 && this.speed > 2.5)
+          ? Math.sin(this.burnoutYawPhase) * 0.14 * this.wheelSpinNorm
+          : 0;
+        this.yaw += (steerIn * effectiveTurnSpeed * turnFactor * speedDamp * driftTurn * dirSign + slipWiggle) * dt;
       } else {
         // Небольшое подруливание в полёте
         this.yaw += steerIn * 0.65 * dt;
@@ -692,9 +1225,14 @@
       this.leanAngle += ((targetLean + this.standLean) - this.leanAngle) * Math.min(1, dt * 7.5);
 
       // Занос (дрифт)
-      const targetDrift = (!this.airborne && handbrake && speedKmh > 20 && Math.abs(steerIn) > 0)
-        ? steerIn * 0.34
-        : 0;
+      let targetDrift = 0;
+      if (!this.airborne && handbrake && speedKmh > 20 && Math.abs(steerIn) > 0) {
+        targetDrift = steerIn * 0.34;
+      } else if (this.isBurnout) {
+        targetDrift = steerIn * 0.18;
+      } else if (!this.airborne && this.wheelSpinNorm > 0.22 && speedKmh > 8) {
+        targetDrift = steerIn * 0.22 * this.wheelSpinNorm + Math.sin(this.burnoutYawPhase) * 0.07 * this.wheelSpinNorm;
+      }
       this.driftSlip += (targetDrift - this.driftSlip) * Math.min(1, dt * 8);
 
       // Движение по X/Z с суб-шагами (предотвращает пролёт сквозь стены, заборы и мосты на форсаже)
@@ -787,8 +1325,10 @@
 
       const ratio = Math.max(0, Math.min(1, speedKmh / spec.maxSpeed));
       let newGear = this.gear;
-      if (this.speed < -0.22) {
-        newGear = -1;
+      if (this.pushMode) {
+        newGear = 0;
+      } else if (this.speed < -0.22) {
+        newGear = (spec.id === 'ural' && hasSidecar) ? -1 : 0;
       } else if (speedKmh < 1.8 && !throttle) {
         newGear = 0;
       } else if (this.gear <= 0) {
@@ -831,9 +1371,15 @@
       if (this.gear >= 1) {
         const [lo, hi] = gearBands[this.gear - 1];
         targetRpm = 0.20 + Math.max(0, Math.min(1, (ratio - lo) / (hi - lo))) * 0.76;
-        if (throttle) targetRpm = Math.min(1, targetRpm + 0.08);
+        if (throttle) targetRpm = Math.min(1, targetRpm + 0.10 * throttleAmt);
       } else if (throttle) {
-        targetRpm = 0.65;
+        targetRpm = 0.14 + 0.74 * throttleAmt;
+      }
+      if (this.isBurnout) {
+        this.gear = 1;
+        targetRpm = Math.max(targetRpm, 0.42 + throttleAmt * 0.44 + this.wheelSpinNorm * 0.12);
+      } else if (this.wheelSpinNorm > 0.12 && throttle) {
+        targetRpm = Math.min(0.99, Math.max(targetRpm, 0.34 + throttleAmt * 0.28 + this.wheelSpinNorm * 0.34));
       }
       this.rpmNorm += (targetRpm - this.rpmNorm) * Math.min(1, dt * 8);
 
@@ -864,6 +1410,10 @@
         fMaxComp = 0.110; rMaxComp = 0.085; kF = 188; cF = 14.2; kR = 205; cR = 15.8;
       } else if (spec.id === 'voskhod') {
         fMaxComp = 0.145; rMaxComp = 0.110; kF = 130; cF = 10.6; kR = 145; cR = 11.8;
+      } else if (spec.id === 'pilot') {
+        fMaxComp = 0.142; rMaxComp = 0.112; kF = 116; cF = 9.8; kR = 130; cR = 10.8;
+      } else if (spec.isMoped) {
+        fMaxComp = 0.105; rMaxComp = 0.082; kF = 124; cF = 10.2; kR = 140; cR = 11.5;
       }
       const fMaxExt = 0.055;
       const rMaxExt = 0.050;
@@ -875,7 +1425,7 @@
 
       // Реалистичный момент на вилли: зависит от передачи (1-2), тяги мотора и запаса крутящего момента!
       if (this.wheelieCooldown > 0) this.wheelieCooldown -= dt;
-      const wheelieMaxKmh = spec.id === 'jawa' ? 62 : (spec.id === 'izh' ? 50 : (spec.id === 'ural' ? 44 : 38));
+      const wheelieMaxKmh = spec.id === 'jawa' ? 62 : (spec.id === 'izh' ? 50 : (spec.id === 'ural' ? 44 : (spec.isMoped ? 32 : 38)));
       const inPowerBand = (this.gear === 1 || (this.gear === 2 && speedKmh < wheelieMaxKmh));
       const canWheeliePower = (
         !hasSidecar &&
@@ -896,7 +1446,7 @@
 
       let activeWheelieTorque = 0;
       if (canWheeliePower) {
-        const maxHold = spec.id === 'jawa' ? 2.1 : (spec.id === 'izh' ? 1.7 : (spec.id === 'ural' ? 1.45 : 1.25));
+        const maxHold = spec.id === 'jawa' ? 2.1 : (spec.id === 'izh' ? 1.7 : (spec.id === 'ural' ? 1.45 : (spec.isMoped ? 1.05 : 1.25)));
         if (this.pitchAngle > 0.07) {
           this.wheelieDriveTimer += dt;
         }
@@ -904,7 +1454,7 @@
         const staminaFade = Math.max(0, 1 - Math.max(0, this.wheelieDriveTimer - maxHold * 0.55) / (maxHold * 0.45));
         const angleSoftCap = this.pitchAngle > 0.25 ? Math.max(0, 1 - (this.pitchAngle - 0.25) / 0.08) : 1.0;
         const stallGuard = (accelX < -0.5 && speedKmh < 18) ? 0.25 : 1.0;
-        const baseTorque = spec.id === 'jawa' ? 12.6 : (spec.id === 'izh' ? 11.6 : (spec.id === 'ural' ? 11.0 : 10.2));
+        const baseTorque = spec.id === 'jawa' ? 12.6 : (spec.id === 'izh' ? 11.6 : (spec.id === 'ural' ? 11.0 : (spec.isMoped ? 9.0 : 10.2)));
         activeWheelieTorque = baseTorque * (0.45 + 0.55 * speedWindow) * staminaFade * angleSoftCap * stallGuard;
         if (this.wheelieDriveTimer >= maxHold) {
           this.wheelieCooldown = 0.85;
@@ -1069,7 +1619,8 @@
       this.wheelieAngle = Math.max(0, this.pitchAngle);
 
       // Геометрическая поправка высоты оси при тангаже и крен коляски на буграх ("Гребёнка")
-      const chassisLiftY = 0.34 * (1 - Math.cos(this.pitchAngle));
+      const wheelR = spec.wheelRadius || 0.34;
+      const chassisLiftY = wheelR * (1 - Math.cos(this.pitchAngle));
       if (hasSidecar && !this.airborne) {
         const targetSideRoll = Math.max(-0.32, Math.min(0.42, Math.atan2(gSide.y - gMid.y, 1.23)));
         this.sideRoll += (targetSideRoll - this.sideRoll) * Math.min(1, dt * 16);
@@ -1089,7 +1640,9 @@
       this.totalRoll = totalRoll;
 
       // Вращение колёс
-      this.wheelSpin -= (this.speed * dt) / 0.34;
+      this.wheelSpin -= (this.speed * dt) / wheelR;
+      const spinExtraSpeed = this.wheelSpinNorm > 0.03 ? (6.5 + this.wheelSpinNorm * 22.0) : 0;
+      this.rearWheelSpin -= ((this.speed + spinExtraSpeed) * dt) / wheelR;
 
       // Локальная высота грунта под левой ступнёй при постановке ноги на землю
       const footWorldX = this.pos.x - bikeRightX * (this.pushMode ? 0.42 : 0.30) - bikeFwdX * 0.11;
@@ -1109,12 +1662,15 @@
         bikeRig.chassis.rotation.set(this.pitchAngle, 0, totalRoll, 'YXZ');
         bikeRig.forkGroup.rotation.y = this.steerAngle;
         bikeRig.frontWheel.rotation.x = this.wheelSpin;
-        bikeRig.rearWheel.rotation.x = this.wheelSpin;
+        bikeRig.rearWheel.rotation.x = this.rearWheelSpin;
         if (bikeRig.sidecarWheel) {
           bikeRig.sidecarWheel.rotation.x = this.wheelSpin;
         }
         if (bikeRig.updateSuspension) {
           bikeRig.updateSuspension(this.frontComp, this.rearComp, this.sideComp);
+        }
+        if (bikeRig.setKickstand) {
+          bikeRig.setKickstand(this.kickstandBlend);
         }
         if (bikeRig.setSidecarEnabled) {
           bikeRig.setSidecarEnabled(hasSidecar);
@@ -1148,8 +1704,9 @@
         if (bikeRig.updateMudflaps) {
           bikeRig.updateMudflaps(this.speed, dt, this.surface, engineRunning ? this.rpmNorm : 0);
         }
-        // Стоп-сигнал ярче при торможении
+        // Стоп-сигнал ярче при торможении и поворотники (~1.6 Гц)
         bikeRig.tailLightMat.emissiveIntensity = (brake || handbrake) ? 2.4 : 0.75;
+        this._updateTurnBlink(dt, bikeRig);
       }
 
       // Частицы выхлопа и пыли
@@ -1158,7 +1715,7 @@
       // Аудио
       this.audio.update(
         engineRunning ? this.rpmNorm : 0,
-        throttle,
+        throttleAmt,
         speedKmh,
         this.surface,
         brake || handbrake,
@@ -1167,9 +1724,363 @@
           cpgHealth: st.cpgHealth,
           oilMl: st.oilMl,
           twoStroke: isTwoStroke,
-          stalled: !engineRunning
+          stalled: !engineRunning,
+          distance: 0,
+          onFoot: false,
+          wheelSpin: this.wheelSpinNorm
         }
       );
+    }
+
+    _updateTurnBlink(dt, bikeRig) {
+      if (this.ignitionOn && this.turnSignal > 0) {
+        const prevFlash = this.turnFlashOn;
+        this.turnBlinkTimer += dt;
+        if (this.turnBlinkTimer >= 0.32) {
+          this.turnBlinkTimer = 0;
+          this.turnFlashOn = !this.turnFlashOn;
+          if (prevFlash !== this.turnFlashOn && this.audio && this.audio.playTurnTick) {
+            this.audio.playTurnTick(this.turnFlashOn);
+          }
+        }
+      } else {
+        this.turnFlashOn = false;
+        this.turnBlinkTimer = 0;
+      }
+      if (bikeRig && bikeRig.setTurnSignals) {
+        const leftOn = this.turnFlashOn && (this.turnSignal === 1 || this.turnSignal === 3);
+        const rightOn = this.turnFlashOn && (this.turnSignal === 2 || this.turnSignal === 3);
+        bikeRig.setTurnSignals(leftOn, rightOn, this.ignitionOn);
+      }
+    }
+
+    /** Resolves penetration against a single world circle or AABB collider; returns push vector {dx, dz, nx, nz} or null. */
+    _pushOutCircleBox(px, pz, rad, c) {
+      if (c.type === 'circle') {
+        const dx = px - c.x;
+        const dz = pz - c.z;
+        const minDist = rad + c.r;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDist * minDist && distSq > 1e-6) {
+          const dist = Math.sqrt(distSq);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const push = minDist - dist;
+          return { dx: nx * push, dz: nz * push, nx, nz };
+        }
+        return null;
+      }
+      if (c.type === 'box') {
+        const cx = Math.max(c.minX, Math.min(px, c.maxX));
+        const cz = Math.max(c.minZ, Math.min(pz, c.maxZ));
+        const dx = px - cx;
+        const dz = pz - cz;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < rad * rad) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            const push = rad - dist;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            return { dx: nx * push, dz: nz * push, nx, nz };
+          }
+          const dL = px - c.minX;
+          const dR = c.maxX - px;
+          const dT = pz - c.minZ;
+          const dB = c.maxZ - pz;
+          const m = Math.min(dL, dR, dT, dB);
+          if (m === dL) return { dx: -(dL + rad), dz: 0, nx: -1, nz: 0 };
+          if (m === dR) return { dx: dR + rad, dz: 0, nx: 1, nz: 0 };
+          if (m === dT) return { dx: 0, dz: -(dT + rad), nx: 0, nz: -1 };
+          return { dx: 0, dz: dB + rad, nx: 0, nz: 1 };
+        }
+      }
+      return null;
+    }
+
+    _isPointBlocked(px, pz, rad) {
+      const cols = this.world.colliders;
+      if (!cols) return false;
+      for (let i = 0; i < cols.length; i++) {
+        if (this._pushOutCircleBox(px, pz, rad, cols[i])) return true;
+      }
+      return false;
+    }
+
+    _updateOnFoot(dt, input, bikeRig, spec, hasSidecar, trafficObstacles, remoteColliders, camViewYaw) {
+      const groundNow = this.world.getGroundInfo(this.pos.x, this.pos.z);
+      this.surface = groundNow.surface;
+      const bikeFwdX = -Math.sin(this.yaw);
+      const bikeFwdZ = -Math.cos(this.yaw);
+      const bikeRightX = Math.cos(this.yaw);
+      const bikeRightZ = -Math.sin(this.yaw);
+
+      // Плавная парковка мотоцикла на левую откидную подножку
+      this.speed += (0 - this.speed) * Math.min(1, dt * 8);
+      this.kickstandBlend += ((hasSidecar ? 0 : 1) - this.kickstandBlend) * Math.min(1, dt * 8.0);
+      const targetParkRoll = hasSidecar ? 0 : (0.145 * this.kickstandBlend);
+      this.leanAngle += (targetParkRoll - this.leanAngle) * Math.min(1, dt * 7.2);
+
+      const gFront = this.world.getGroundInfo(this.pos.x + bikeFwdX * 0.72, this.pos.z + bikeFwdZ * 0.72);
+      const gRear = this.world.getGroundInfo(this.pos.x - bikeFwdX * 0.72, this.pos.z - bikeFwdZ * 0.72);
+      const targetPitch = Math.max(-0.35, Math.min(0.35, Math.atan2(gFront.y - gRear.y, 1.44)));
+      this.pitchAngle += (targetPitch - this.pitchAngle) * Math.min(1, dt * 10);
+
+      if (hasSidecar) {
+        const gSide = this.world.getGroundInfo(this.pos.x + bikeRightX * 1.23, this.pos.z + bikeRightZ * 1.23);
+        const targetSideRoll = Math.max(-0.32, Math.min(0.42, Math.atan2(gSide.y - groundNow.y, 1.23)));
+        this.sideRoll += (targetSideRoll - this.sideRoll) * Math.min(1, dt * 10);
+      } else {
+        this.sideRoll += (0 - this.sideRoll) * Math.min(1, dt * 10);
+      }
+      this.totalRoll = this.leanAngle + this.sideRoll;
+
+      const targetParkSteer = hasSidecar ? 0 : (0.36 * this.kickstandBlend);
+      this.steerAngle += (targetParkSteer - this.steerAngle) * Math.min(1, dt * 6.5);
+      this.pos.y = groundNow.y + 0.01;
+      this.frontComp += (0 - this.frontComp) * Math.min(1, dt * 10);
+      this.rearComp += (0 - this.rearComp) * Math.min(1, dt * 10);
+      this.sideComp += (0 - this.sideComp) * Math.min(1, dt * 10);
+      this.throttleTwist += (0 - this.throttleTwist) * Math.min(1, dt * 10);
+
+      const st = this.getBikeState();
+      const isTwoStroke = !!spec.twoStroke;
+      if (st.fuel <= 0.05 || (isTwoStroke && st.cpgHealth <= 0.5)) {
+        this.engineStarted = false;
+      }
+      const engineRunning = !!this.engineStarted;
+      this.engineRunning = engineRunning;
+      this.rpmNorm += ((engineRunning ? 0.14 : 0) - this.rpmNorm) * Math.min(1, dt * 8);
+      if (engineRunning) {
+        const idBurn = (spec.fuelBurn || 0.25) * 0.032 * dt;
+        st.fuel = Math.max(0, st.fuel - idBurn);
+      }
+
+      if (bikeRig) {
+        bikeRig.root.position.set(this.pos.x, this.pos.y, this.pos.z);
+        bikeRig.root.rotation.set(0, this.yaw, 0);
+        bikeRig.chassis.position.y = (spec.wheelRadius || 0.34) * (1 - Math.cos(this.pitchAngle));
+        bikeRig.chassis.rotation.set(this.pitchAngle, 0, this.totalRoll, 'YXZ');
+        bikeRig.forkGroup.rotation.y = this.steerAngle;
+        if (bikeRig.updateSuspension) bikeRig.updateSuspension(this.frontComp, this.rearComp, this.sideComp);
+        if (bikeRig.setKickstand) bikeRig.setKickstand(this.kickstandBlend);
+        if (bikeRig.setSidecarEnabled) bikeRig.setSidecarEnabled(hasSidecar);
+        if (bikeRig.setDirtLevel) bikeRig.setDirtLevel(st.dirt);
+        if (bikeRig.updateThrottle) bikeRig.updateThrottle(0);
+        if (bikeRig.updateShiftControls) bikeRig.updateShiftControls(0, 0, 0);
+        if (bikeRig.updateKickstarter) bikeRig.updateKickstarter(0);
+        bikeRig.riderGroup.visible = false;
+        if (bikeRig.updateMudflaps) {
+          bikeRig.updateMudflaps(0, dt, this.surface, engineRunning ? this.rpmNorm : 0);
+        }
+        bikeRig.tailLightMat.emissiveIntensity = 0.75;
+        this._updateTurnBlink(dt, bikeRig);
+      }
+
+      // Свободная ходьба / бег / прыжок персонажа в направлении камеры
+      const refYaw = camViewYaw !== undefined ? camViewYaw : this.walkerYaw;
+      const viewFwdX = -Math.sin(refYaw);
+      const viewFwdZ = -Math.cos(refYaw);
+      const viewRightX = Math.cos(refYaw);
+      const viewRightZ = -Math.sin(refYaw);
+
+      const moveFwdIn = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+      const moveSideIn = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      let wishX = viewFwdX * moveFwdIn + viewRightX * moveSideIn;
+      let wishZ = viewFwdZ * moveFwdIn + viewRightZ * moveSideIn;
+      const wishLen = Math.hypot(wishX, wishZ);
+      if (wishLen > 1e-4) {
+        wishX /= wishLen;
+        wishZ /= wishLen;
+      } else {
+        wishX = 0;
+        wishZ = 0;
+      }
+
+      const wantsSprint = !!(input.shift || input.boost);
+      const wading = this.walkerSurface === 'water';
+      const maxWalkSpeed = (wantsSprint ? 5.25 : 2.50) * (wading ? 0.62 : 1.0);
+      const targetVx = wishX * maxWalkSpeed;
+      const targetVz = wishZ * maxWalkSpeed;
+      const accelRate = wishLen > 0 ? 15.0 : 12.0;
+      const blend = Math.min(1, dt * accelRate);
+      this.walkerVelX += (targetVx - this.walkerVelX) * blend;
+      this.walkerVelZ += (targetVz - this.walkerVelZ) * blend;
+      this.walkerSpeed = Math.hypot(this.walkerVelX, this.walkerVelZ);
+
+      if (wishLen > 0.1) {
+        const targetYaw = Math.atan2(-wishX, -wishZ);
+        let diff = targetYaw - this.walkerYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.walkerYaw += diff * Math.min(1, dt * 11.5);
+      }
+
+      const jumpPressed = !!input.space;
+      if (jumpPressed && !this.walkerJumpHeld && this.walkerGrounded) {
+        this.walkerVelY = wading ? 4.2 : 5.5;
+        this.walkerGrounded = false;
+      }
+      this.walkerJumpHeld = jumpPressed;
+
+      const bound = this.world.WORLD_HALF - 18;
+      const totalStepX = this.walkerVelX * dt;
+      const totalStepZ = this.walkerVelZ * dt;
+      const substeps = Math.max(1, Math.min(5, Math.ceil(Math.hypot(totalStepX, totalStepZ) / 0.25)));
+      const stepX = totalStepX / substeps;
+      const stepZ = totalStepZ / substeps;
+
+      for (let s = 0; s < substeps; s++) {
+        const prevX = this.walkerPos.x;
+        const prevZ = this.walkerPos.z;
+        this.walkerPos.x = Math.max(-bound, Math.min(bound, prevX + stepX));
+        this.walkerPos.z = Math.max(-bound, Math.min(bound, prevZ + stepZ));
+
+        const gTest = this.world.getGroundInfo(this.walkerPos.x, this.walkerPos.z);
+        if (this.walkerGrounded && gTest.y - this.walkerPos.y > 0.58) {
+          // Упёрлись в высокий борт/ступеньку — пробуем скользить вдоль осей
+          const gOnlyX = this.world.getGroundInfo(this.walkerPos.x, prevZ);
+          const gOnlyZ = this.world.getGroundInfo(prevX, this.walkerPos.z);
+          if (gOnlyX.y - this.walkerPos.y <= 0.58) {
+            this.walkerPos.z = prevZ;
+            this.walkerVelZ = 0;
+          } else if (gOnlyZ.y - this.walkerPos.y <= 0.58) {
+            this.walkerPos.x = prevX;
+            this.walkerVelX = 0;
+          } else {
+            this.walkerPos.x = prevX;
+            this.walkerPos.z = prevZ;
+          }
+        }
+        this._resolveWalkerCollisions(hasSidecar, trafficObstacles, remoteColliders);
+      }
+
+      const gUnder = this.world.getGroundInfo(this.walkerPos.x, this.walkerPos.z);
+      this.walkerSurface = gUnder.surface;
+
+      if (!this.walkerGrounded || this.walkerPos.y > gUnder.y + 0.04) {
+        this.walkerVelY -= 18.5 * dt;
+        this.walkerPos.y += this.walkerVelY * dt;
+        if (this.walkerPos.y <= gUnder.y) {
+          if (this.walkerVelY < -3.0 && this.audio && this.audio.playFootstep) {
+            this.audio.playFootstep(this.walkerSurface, true);
+          }
+          this.walkerPos.y = gUnder.y;
+          this.walkerVelY = 0;
+          this.walkerGrounded = true;
+        }
+      } else {
+        this.walkerPos.y = gUnder.y;
+        this.walkerVelY = 0;
+        this.walkerGrounded = true;
+      }
+
+      if (this.walkerSpeed > 0.25 && this.walkerGrounded) {
+        const stepAdvance = (this.walkerSpeed * dt) * (wantsSprint ? 3.55 : 4.65);
+        this.walkerWalkPhase += stepAdvance;
+        this.walkerStepAccum += stepAdvance;
+        if (this.walkerStepAccum >= Math.PI) {
+          this.walkerStepAccum -= Math.PI;
+          if (this.audio && this.audio.playFootstep) {
+            this.audio.playFootstep(this.walkerSurface, wantsSprint);
+          }
+        }
+      } else if (this.walkerSpeed <= 0.25) {
+        this.walkerStepAccum = Math.PI * 0.65;
+      }
+
+      // Выхлоп и звук заведённого стоящего мотоцикла с затуханием по расстоянию
+      this.emitParticles(dt, bikeRig, 0, false, 0, engineRunning, st);
+      const distToBike = Math.hypot(this.walkerPos.x - this.pos.x, this.walkerPos.z - this.pos.z);
+      this.audio.update(
+        engineRunning ? this.rpmNorm : 0,
+        0,
+        0,
+        this.walkerSurface,
+        false,
+        false,
+        {
+          cpgHealth: st.cpgHealth,
+          oilMl: st.oilMl,
+          twoStroke: isTwoStroke,
+          stalled: !engineRunning,
+          distance: distToBike,
+          onFoot: true
+        }
+      );
+    }
+
+    _resolveWalkerCollisions(hasSidecar, trafficObstacles, remoteColliders) {
+      const rWalk = 0.34;
+      const cols = this.world.colliders;
+      if (cols) {
+        for (let i = 0; i < cols.length; i++) {
+          const hit = this._pushOutCircleBox(this.walkerPos.x, this.walkerPos.z, rWalk, cols[i]);
+          if (hit) {
+            this.walkerPos.x += hit.dx;
+            this.walkerPos.z += hit.dz;
+          }
+        }
+      }
+
+      // Коллизия с собственным припаркованным мотоциклом
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      const bikeProbes = [
+        { x: this.pos.x + fwdX * 0.54, z: this.pos.z + fwdZ * 0.54, r: 0.36 },
+        { x: this.pos.x, z: this.pos.z, r: 0.42 },
+        { x: this.pos.x - fwdX * 0.54, z: this.pos.z - fwdZ * 0.54, r: 0.36 }
+      ];
+      if (hasSidecar) {
+        bikeProbes.push({ x: this.pos.x + rightX * 0.78 - fwdX * 0.16, z: this.pos.z + rightZ * 0.78 - fwdZ * 0.16, r: 0.50 });
+      }
+      for (let p = 0; p < bikeProbes.length; p++) {
+        const bp = bikeProbes[p];
+        const dx = this.walkerPos.x - bp.x;
+        const dz = this.walkerPos.z - bp.z;
+        const minD = rWalk + bp.r;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD && dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          this.walkerPos.x += (dx / d) * (minD - d);
+          this.walkerPos.z += (dz / d) * (minD - d);
+        }
+      }
+
+      if (trafficObstacles) {
+        for (let i = 0; i < trafficObstacles.length; i++) {
+          const car = trafficObstacles[i];
+          const dx = this.walkerPos.x - car.x;
+          const dz = this.walkerPos.z - car.z;
+          const minD = rWalk + car.radius + 0.35;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minD * minD && dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            this.walkerPos.x += (dx / d) * (minD - d);
+            this.walkerPos.z += (dz / d) * (minD - d);
+            car.pauseTimer = 1.6;
+          }
+        }
+      }
+
+      if (remoteColliders) {
+        const list = Array.isArray(remoteColliders) ? remoteColliders : [remoteColliders];
+        for (let i = 0; i < list.length; i++) {
+          const rc = list[i];
+          if (!rc) continue;
+          const dx = this.walkerPos.x - rc.x;
+          const dz = this.walkerPos.z - rc.z;
+          const minD = rWalk + rc.r;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < minD * minD && dSq > 1e-6) {
+            const d = Math.sqrt(dSq);
+            this.walkerPos.x += (dx / d) * (minD - d) * 0.6;
+            this.walkerPos.z += (dz / d) * (minD - d) * 0.6;
+          }
+        }
+      }
     }
 
     resolveCollisions(spec, trafficObstacles, remoteColliders) {
@@ -1179,17 +2090,20 @@
       const fwdX = -Math.sin(this.yaw);
       const fwdZ = -Math.cos(this.yaw);
 
-      // Для обычного мотоцикла 1 сфера коллизии, для Урала с коляской — 2 (корпус + коляска справа!)
+      // Многосферная коллизия вдоль всей длины мотоцикла (перед, центр, зад + коляска Урала)
       const useSidecarProbe = this.isSidecarActive(spec);
-      const probes = useSidecarProbe
-        ? [
-            { offX: 0, offZ: 0, r: 0.64 },
-            { offX: rightX * 0.78 - fwdX * 0.16, offZ: rightZ * 0.78 - fwdZ * 0.16, r: 0.58 }
-          ]
-        : [{ offX: 0, offZ: 0, r: 0.68 }];
+      const probes = [
+        { offX: fwdX * 0.54, offZ: fwdZ * 0.54, r: 0.44 },
+        { offX: 0, offZ: 0, r: 0.54 },
+        { offX: -fwdX * 0.54, offZ: -fwdZ * 0.54, r: 0.44 }
+      ];
+      if (useSidecarProbe) {
+        probes.push({ offX: rightX * 0.78 - fwdX * 0.16, offZ: rightZ * 0.78 - fwdZ * 0.16, r: 0.58 });
+      }
 
       let hitAny = false;
       let hitHard = false;
+      let maxHeadDot = 0;
       const preSpeed = this.speed;
 
       for (let p = 0; p < probes.length; p++) {
@@ -1197,48 +2111,15 @@
         const rad = probe.r;
 
         for (let i = 0; i < colliders.length; i++) {
-          const c = colliders[i];
           const px = this.pos.x + probe.offX;
           const pz = this.pos.z + probe.offZ;
-
-          if (c.type === 'circle') {
-            const dx = px - c.x;
-            const dz = pz - c.z;
-            const minDist = rad + c.r;
-            const distSq = dx * dx + dz * dz;
-            if (distSq < minDist * minDist && distSq > 1e-6) {
-              const dist = Math.sqrt(distSq);
-              const push = minDist - dist;
-              this.pos.x += (dx / dist) * push;
-              this.pos.z += (dz / dist) * push;
-              hitAny = true;
-            }
-          } else if (c.type === 'box') {
-            const cx = Math.max(c.minX, Math.min(px, c.maxX));
-            const cz = Math.max(c.minZ, Math.min(pz, c.maxZ));
-            const dx = px - cx;
-            const dz = pz - cz;
-            const distSq = dx * dx + dz * dz;
-            if (distSq < rad * rad) {
-              if (distSq > 1e-6) {
-                const dist = Math.sqrt(distSq);
-                const push = rad - dist;
-                this.pos.x += (dx / dist) * push;
-                this.pos.z += (dz / dist) * push;
-              } else {
-                // Центр внутри коробки: выталкиваем наружу к ближайшей грани
-                const dL = px - c.minX;
-                const dR = c.maxX - px;
-                const dT = pz - c.minZ;
-                const dB = c.maxZ - pz;
-                const m = Math.min(dL, dR, dT, dB);
-                if (m === dL) this.pos.x -= (dL + rad);
-                else if (m === dR) this.pos.x += (dR + rad);
-                else if (m === dT) this.pos.z -= (dT + rad);
-                else this.pos.z += (dB + rad);
-              }
-              hitAny = true;
-            }
+          const hit = this._pushOutCircleBox(px, pz, rad, colliders[i]);
+          if (hit) {
+            this.pos.x += hit.dx;
+            this.pos.z += hit.dz;
+            const headDot = Math.abs(hit.nx * fwdX + hit.nz * fwdZ);
+            if (headDot > maxHeadDot) maxHeadDot = headDot;
+            hitAny = true;
           }
         }
 
@@ -1292,11 +2173,15 @@
       }
 
       if (hitAny) {
-        hitHard = true;
-        if (Math.abs(this.speed) > 4) {
-          this.audio.playBump(Math.min(1, Math.abs(this.speed) / 25));
+        hitHard = maxHeadDot > 0.35;
+        if (Math.abs(this.speed) > 3.5) {
+          this.audio.playBump(Math.min(1, Math.abs(this.speed) / 22));
         }
-        this.speed *= 0.42;
+        if (hitHard) {
+          this.speed = -Math.sign(preSpeed || 1) * Math.min(2.6, Math.abs(preSpeed) * 0.22);
+        } else {
+          this.speed *= 0.62;
+        }
       }
       return { hitHard, impactSpeed: preSpeed };
     }
@@ -1395,7 +2280,161 @@
         }
       }
 
-      // Пыль из-под заднего колеса
+      // Пыль, дым от резины и следы пробуксовки из-под заднего колеса
+      const spin = this.wheelSpinNorm || 0;
+      if (!this.airborne && this.rearGrounded && spin > 0.14) {
+        const backX = Math.sin(this.yaw + this.driftSlip);
+        const backZ = Math.cos(this.yaw + this.driftSlip);
+        const rightX = Math.cos(this.yaw + this.driftSlip);
+        const rightZ = -Math.sin(this.yaw + this.driftSlip);
+        const contactX = this.pos.x + backX * 0.68;
+        const contactZ = this.pos.z + backZ * 0.68;
+
+        this.spinSmokeTimer += dt;
+        const smokeInterval = Math.max(0.018, 0.062 - spin * 0.042);
+        if (this.spinSmokeTimer >= smokeInterval) {
+          this.spinSmokeTimer = 0;
+          if (this.surface === 'dirt' || this.surface === 'grass' || this.surface === 'sand') {
+            const dirtCol = this.surface === 'sand' ? 0xd9c28f : (this.surface === 'grass' ? 0x6b6744 : 0x7a5b3a);
+            this.particles.spawn(
+              contactX + (Math.random() - 0.5) * 0.14,
+              this.pos.y + 0.14,
+              contactZ + (Math.random() - 0.5) * 0.14,
+              backX * (2.8 + spin * 4.2) + (Math.random() - 0.5) * 1.4,
+              1.1 + Math.random() * (1.2 + spin * 1.4),
+              backZ * (2.8 + spin * 4.2) + (Math.random() - 0.5) * 1.4,
+              dirtCol,
+              0.42 + spin * 0.25,
+              0.52,
+              2.1
+            );
+          } else if (this.surface === 'water') {
+            this.particles.spawn(
+              contactX + (Math.random() - 0.5) * 0.14,
+              this.pos.y + 0.18,
+              contactZ + (Math.random() - 0.5) * 0.14,
+              backX * (2.6 + spin * 3.8) + (Math.random() - 0.5) * 1.6,
+              1.8 + Math.random() * 1.6,
+              backZ * (2.6 + spin * 3.8) + (Math.random() - 0.5) * 1.6,
+              0xd4eefc,
+              0.48,
+              0.52,
+              2.0
+            );
+          } else {
+            const puffCount = this.isBurnout ? 3 : 1;
+            for (let s = 0; s < puffCount; s++) {
+              const smokeCol = (s % 2 === 0)
+                ? (this.isBurnout ? 0xb4bcc6 : 0xaeb6c0)
+                : (this.isBurnout ? 0x9aa2ad : 0x9ea5af);
+              this.particles.spawn(
+                contactX + backX * (0.1 + s * 0.12) + rightX * (Math.random() - 0.5) * 0.22,
+                this.pos.y + 0.14 + Math.random() * 0.10,
+                contactZ + backZ * (0.1 + s * 0.12) + rightZ * (Math.random() - 0.5) * 0.22,
+                backX * (1.6 + spin * 2.4) + (Math.random() - 0.5) * 1.1,
+                0.65 + Math.random() * 0.85,
+                backZ * (1.6 + spin * 2.4) + (Math.random() - 0.5) * 1.1,
+                smokeCol,
+                0.34 + spin * 0.24,
+                1.15 + spin * 0.65,
+                3.6,
+                0.48 + spin * 0.16,
+                true
+              );
+            }
+          }
+        }
+
+        if (this.surface !== 'water') {
+          const isLoose = (this.surface === 'dirt' || this.surface === 'grass' || this.surface === 'sand');
+          const halfW = isLoose ? 0.088 : 0.072;
+          const contactY = this.pos.y + 0.018;
+          if (!this.skidChainActive || isLoose !== this.skidLastLoose) {
+            this.skidChainActive = true;
+            this.skidHasEdge = false;
+            this.skidSpotDone = false;
+            this.skidStillTime = 0;
+            this.skidLastLoose = isLoose;
+            this.skidLastX = contactX;
+            this.skidLastY = contactY;
+            this.skidLastZ = contactZ;
+          } else {
+            const dx = contactX - this.skidLastX;
+            const dz = contactZ - this.skidLastZ;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 4.0) {
+              this.skidHasEdge = false;
+              this.skidLastX = contactX;
+              this.skidLastY = contactY;
+              this.skidLastZ = contactZ;
+            } else if (dist >= 0.14) {
+              const nx = dz / dist;
+              const nz = -dx / dist;
+              const l1x = contactX + nx * halfW;
+              const l1z = contactZ + nz * halfW;
+              const r1x = contactX - nx * halfW;
+              const r1z = contactZ - nz * halfW;
+
+              if (!this.skidHasEdge) {
+                this.skidL0x = this.skidLastX + nx * halfW;
+                this.skidL0y = this.skidLastY;
+                this.skidL0z = this.skidLastZ + nz * halfW;
+                this.skidR0x = this.skidLastX - nx * halfW;
+                this.skidR0y = this.skidLastY;
+                this.skidR0z = this.skidLastZ - nz * halfW;
+              } else {
+                const prevEx = this.skidL0x - this.skidR0x;
+                const prevEz = this.skidL0z - this.skidR0z;
+                if (prevEx * (l1x - r1x) + prevEz * (l1z - r1z) < 0) {
+                  this.skidL0x = this.skidLastX + nx * halfW;
+                  this.skidL0y = this.skidLastY;
+                  this.skidL0z = this.skidLastZ + nz * halfW;
+                  this.skidR0x = this.skidLastX - nx * halfW;
+                  this.skidR0y = this.skidLastY;
+                  this.skidR0z = this.skidLastZ - nz * halfW;
+                }
+              }
+
+              this.particles.addSkidQuad(
+                this.skidL0x, this.skidL0y, this.skidL0z,
+                this.skidR0x, this.skidR0y, this.skidR0z,
+                l1x, contactY, l1z,
+                r1x, contactY, r1z,
+                isLoose
+              );
+
+              this.skidL0x = l1x; this.skidL0y = contactY; this.skidL0z = l1z;
+              this.skidR0x = r1x; this.skidR0y = contactY; this.skidR0z = r1z;
+              this.skidLastX = contactX; this.skidLastY = contactY; this.skidLastZ = contactZ;
+              this.skidHasEdge = true;
+              this.skidSpotDone = true;
+              this.skidStillTime = 0;
+            } else if (this.isBurnout && !this.skidSpotDone) {
+              this.skidStillTime += dt;
+              if (this.skidStillTime >= 0.14) {
+                this.particles.addSkidMark(
+                  contactX + backX * 0.06,
+                  this.pos.y,
+                  contactZ + backZ * 0.06,
+                  this.yaw + this.driftSlip,
+                  isLoose,
+                  0.38
+                );
+                this.skidSpotDone = true;
+              }
+            }
+          }
+        } else {
+          this.skidChainActive = false;
+          this.skidHasEdge = false;
+        }
+      } else {
+        this.skidChainActive = false;
+        this.skidHasEdge = false;
+        this.skidSpotDone = false;
+        this.skidStillTime = 0;
+      }
+
       this.dustTimer += dt;
       if (!this.airborne && speedKmh > 12 && this.dustTimer >= 0.05) {
         this.dustTimer = 0;

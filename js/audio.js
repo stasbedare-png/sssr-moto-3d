@@ -59,10 +59,14 @@
       this.windFilter = null;
       this.gravelGain = null;
       this.gravelFilter = null;
+      this.screechGain = null;
+      this.screechFilter = null;
+      this.screechOsc = null;
       this.remoteVoices = [];
       this.bikeProfile = { baseHz: 25, maxHz: 112, twoStroke: true };
       this._prevThrottle = 0;
       this._decelPopCooldown = 0;
+      this.sampleBuffers = {};
     }
 
     init() {
@@ -241,6 +245,36 @@
       this.gravelGain = gravelGain;
       this.gravelFilter = gravelFilter;
 
+      // Визг покрышек на асфальте при пробуксовке и юзе
+      const screechSrc = ctx.createBufferSource();
+      screechSrc.buffer = whiteBuf;
+      screechSrc.loop = true;
+      const screechFilter = ctx.createBiquadFilter();
+      screechFilter.type = 'bandpass';
+      screechFilter.frequency.value = 1280;
+      screechFilter.Q.value = 4.2;
+      const screechNoiseGain = ctx.createGain();
+      screechNoiseGain.gain.value = 0.85;
+      const screechOsc = ctx.createOscillator();
+      screechOsc.type = 'triangle';
+      screechOsc.frequency.value = 840;
+      const screechToneGain = ctx.createGain();
+      screechToneGain.gain.value = 0.18;
+      const screechGain = ctx.createGain();
+      screechGain.gain.value = 0;
+
+      screechSrc.connect(screechFilter);
+      screechFilter.connect(screechNoiseGain);
+      screechNoiseGain.connect(screechGain);
+      screechOsc.connect(screechToneGain);
+      screechToneGain.connect(screechGain);
+      screechGain.connect(master);
+      screechSrc.start();
+      screechOsc.start();
+      this.screechGain = screechGain;
+      this.screechFilter = screechFilter;
+      this.screechOsc = screechOsc;
+
       // Пул до 4 голосов для звуков двигателей соседних игроков (на тех же аналоговых гармониках!)
       this.remoteVoices = [];
       for (let v = 0; v < 4; v++) {
@@ -284,7 +318,46 @@
         });
       }
 
+      this._initSamples();
       this.started = true;
+    }
+
+    /** Decodes embedded audio samples and peak-normalizes them into AudioBuffers. */
+    _initSamples() {
+      const bank = window.SovietMoto && window.SovietMoto.AUDIO_SAMPLES;
+      if (!bank || !this.ctx) return;
+      Object.keys(bank).forEach((key) => {
+        const b64 = bank[key];
+        if (!b64 || this.sampleBuffers[key]) return;
+        try {
+          const bin = atob(b64);
+          const u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          this.ctx.decodeAudioData(u8.buffer, (buf) => {
+            if (!buf) return;
+            let peak = 0;
+            for (let c = 0; c < buf.numberOfChannels; c++) {
+              const ch = buf.getChannelData(c);
+              for (let i = 0; i < ch.length; i++) {
+                const a = Math.abs(ch[i]);
+                if (a > peak) peak = a;
+              }
+            }
+            if (peak > 0.005) {
+              const scale = Math.min(10, 0.85 / peak);
+              for (let c = 0; c < buf.numberOfChannels; c++) {
+                const ch = buf.getChannelData(c);
+                for (let i = 0; i < ch.length; i++) {
+                  ch[i] = Math.max(-1, Math.min(1, ch[i] * scale));
+                }
+              }
+            }
+            this.sampleBuffers[key] = buf;
+          });
+        } catch (err) {
+          // Оставляем синтезированный звук как резерв при ошибке декодирования
+        }
+      });
     }
 
     setProfile(profile) {
@@ -502,7 +575,8 @@
         this.enginePeak.frequency.setTargetAtTime((p.twoStroke ? 150 : 92) + rpmNorm * 95, now, 0.05);
 
         const sputter = (cond.twoStroke && cond.oilMl > 68 && rpmNorm < 0.42) ? (0.76 + 0.24 * Math.sin(now * 16)) : 1.0;
-        const engVol = (0.20 + throttle * 0.16 + rpmNorm * 0.09) * sputter;
+        const dAtten = cond.distance > 0 ? Math.max(0, Math.min(1, 1 - cond.distance / 36)) : 1.0;
+        const engVol = (0.20 + throttle * 0.16 + rpmNorm * 0.09) * sputter * dAtten * dAtten;
         this.engineGain.gain.setTargetAtTime(engVol, now, 0.04);
       }
 
@@ -510,20 +584,43 @@
       this.windGain.gain.setTargetAtTime(windNorm * windNorm * 0.22, now, 0.08);
       this.windFilter.frequency.setTargetAtTime(240 + windNorm * 680, now, 0.08);
 
+      const wheelSpin = Math.max(0, Math.min(1, cond.wheelSpin || 0));
       let tireNoise = 0;
-      if (!airborne && speedKmh > 6) {
+      let screechVol = 0;
+      if (!airborne) {
         if (surface === 'dirt' || surface === 'sand' || surface === 'grass') {
-          tireNoise = Math.min(0.20, (speedKmh / 95) * 0.16);
-          this.gravelFilter.frequency.setTargetAtTime(420 + speedKmh * 5, now, 0.05);
+          if (speedKmh > 6 || wheelSpin > 0.05) {
+            tireNoise = Math.min(0.32, (speedKmh / 95) * 0.16 + wheelSpin * 0.24);
+            this.gravelFilter.frequency.setTargetAtTime(380 + speedKmh * 4.5 + wheelSpin * 260, now, 0.05);
+          }
         } else if (surface === 'water') {
-          tireNoise = Math.min(0.28, (speedKmh / 60) * 0.22);
-          this.gravelFilter.frequency.setTargetAtTime(950, now, 0.05);
-        } else if (isBrakingOrDrifting && speedKmh > 20) {
-          tireNoise = 0.14;
-          this.gravelFilter.frequency.setTargetAtTime(1450, now, 0.04);
+          if (speedKmh > 6 || wheelSpin > 0.05) {
+            tireNoise = Math.min(0.34, (speedKmh / 60) * 0.22 + wheelSpin * 0.22);
+            this.gravelFilter.frequency.setTargetAtTime(920 + wheelSpin * 280, now, 0.05);
+          }
+        } else {
+          if (wheelSpin > 0.05) {
+            screechVol = Math.min(0.22, wheelSpin * 0.20);
+            tireNoise = wheelSpin * 0.09;
+            this.gravelFilter.frequency.setTargetAtTime(1350 + wheelSpin * 350, now, 0.04);
+            if (this.screechFilter) {
+              this.screechFilter.frequency.setTargetAtTime(1160 + wheelSpin * 380 + Math.sin(now * 27) * 55, now, 0.03);
+            }
+            if (this.screechOsc) {
+              this.screechOsc.frequency.setTargetAtTime(760 + wheelSpin * 290 + Math.sin(now * 19) * 35, now, 0.03);
+            }
+          } else if (isBrakingOrDrifting && speedKmh > 20) {
+            tireNoise = 0.13;
+            screechVol = 0.09;
+            this.gravelFilter.frequency.setTargetAtTime(1450, now, 0.04);
+            if (this.screechFilter) this.screechFilter.frequency.setTargetAtTime(1380, now, 0.04);
+          }
         }
       }
       this.gravelGain.gain.setTargetAtTime(tireNoise, now, 0.05);
+      if (this.screechGain) {
+        this.screechGain.gain.setTargetAtTime(screechVol, now, 0.04);
+      }
     }
 
     playSeize() {
@@ -584,39 +681,56 @@
       if (!this.ctx || !this.enabled) return;
       const now = this.ctx.currentTime;
 
-      // Механический щелчок храповика + компрессионный удар поршня
-      this._triggerNoiseBurst(0.11, 'bandpass', 640, 210, 1.6, 0.18, 0);
-      const thump = this.ctx.createOscillator();
-      const tGain = this.ctx.createGain();
-      thump.type = 'sine';
-      thump.frequency.setValueAtTime(92, now);
-      thump.frequency.exponentialRampToValueAtTime(36, now + 0.11);
-      tGain.gain.setValueAtTime(0.22, now);
-      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-      thump.connect(tGain);
-      tGain.connect(this.master);
-      thump.start(now);
-      thump.stop(now + 0.13);
+      const sample = this.sampleBuffers.kickstart;
+      if (sample) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = sample;
+        src.playbackRate.value = success ? 1.0 : 0.94;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.88, now);
+        g.gain.setValueAtTime(0.88, now + 0.44);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.50);
+        src.connect(g);
+        g.connect(this.master);
+        const offset = Math.min(0.115, Math.max(0, sample.duration - 0.15));
+        const dur = Math.min(0.50, Math.max(0.08, sample.duration - offset));
+        src.start(now, offset, dur);
+      } else {
+        // Резервный синтез щелчка храповика + компрессионного удара
+        this._triggerNoiseBurst(0.11, 'bandpass', 640, 210, 1.6, 0.18, 0);
+        const thump = this.ctx.createOscillator();
+        const tGain = this.ctx.createGain();
+        thump.type = 'sine';
+        thump.frequency.setValueAtTime(92, now);
+        thump.frequency.exponentialRampToValueAtTime(36, now + 0.11);
+        tGain.gain.setValueAtTime(0.22, now);
+        tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        thump.connect(tGain);
+        tGain.connect(this.master);
+        thump.start(now);
+        thump.stop(now + 0.13);
+      }
 
       if (success) {
+        const revStart = sample ? now + 0.18 : now + 0.08;
         const rev = this.ctx.createOscillator();
         rev.setPeriodicWave(this.bikeProfile.twoStroke ? this.wave2T : this.wave4T);
         const flt = this.ctx.createBiquadFilter();
         flt.type = 'lowpass';
-        flt.frequency.setValueAtTime(520, now + 0.08);
+        flt.frequency.setValueAtTime(520, revStart);
         const rGain = this.ctx.createGain();
         const f0 = (this.bikeProfile.baseHz || 25) * 1.15;
-        rev.frequency.setValueAtTime(f0, now + 0.08);
-        rev.frequency.exponentialRampToValueAtTime(f0 * 2.1, now + 0.22);
-        rev.frequency.exponentialRampToValueAtTime(f0, now + 0.46);
-        rGain.gain.setValueAtTime(0.001, now + 0.07);
-        rGain.gain.linearRampToValueAtTime(0.24, now + 0.16);
-        rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+        rev.frequency.setValueAtTime(f0, revStart);
+        rev.frequency.exponentialRampToValueAtTime(f0 * 2.1, revStart + 0.14);
+        rev.frequency.exponentialRampToValueAtTime(f0, revStart + 0.38);
+        rGain.gain.setValueAtTime(0.001, revStart);
+        rGain.gain.linearRampToValueAtTime(0.24, revStart + 0.09);
+        rGain.gain.exponentialRampToValueAtTime(0.001, revStart + 0.40);
         rev.connect(flt);
         flt.connect(rGain);
         rGain.connect(this.master);
-        rev.start(now + 0.07);
-        rev.stop(now + 0.50);
+        rev.start(revStart);
+        rev.stop(revStart + 0.42);
       }
     }
 
@@ -658,6 +772,95 @@
       g.connect(this.master);
       osc.start(now);
       osc.stop(now + 0.17);
+    }
+
+    playTurnTick(on) {
+      if (!this.started) this.init();
+      if (!this.ctx || !this.enabled) return;
+      const now = this.ctx.currentTime;
+      const sample = this.sampleBuffers[on ? 'turnOn' : 'turnOff'] || this.sampleBuffers.turnOn;
+      if (sample) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = sample;
+        src.playbackRate.value = 0.985 + Math.random() * 0.03;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(on ? 0.82 : 0.68, now);
+        src.connect(g);
+        g.connect(this.master);
+        src.start(now);
+        return;
+      }
+      this._triggerNoiseBurst(0.028, 'bandpass', on ? 1750 : 1280, on ? 720 : 520, 2.2, 0.22, 0);
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(on ? 960 : 700, now);
+      osc.frequency.exponentialRampToValueAtTime(on ? 380 : 280, now + 0.024);
+      g.gain.setValueAtTime(0.15, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.026);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.03);
+    }
+
+    /** Crisp mechanical tumbler key click for ignition ON/OFF. */
+    playIgnitionKey(on) {
+      if (!this.started) this.init();
+      if (!this.ctx || !this.enabled) return;
+      const now = this.ctx.currentTime;
+      this._triggerNoiseBurst(0.024, 'bandpass', on ? 2200 : 1500, 900, 3.8, 0.09, 0);
+      this._triggerNoiseBurst(0.020, 'bandpass', on ? 2800 : 1100, 1400, 3.2, 0.075, 0.042);
+      if (on) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(520, now + 0.045);
+        osc.frequency.exponentialRampToValueAtTime(860, now + 0.11);
+        g.gain.setValueAtTime(0.035, now + 0.045);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        osc.connect(g);
+        g.connect(this.master);
+        osc.start(now + 0.045);
+        osc.stop(now + 0.14);
+      }
+    }
+
+    /** Short metallic ratchet/wrench click when installing tuning parts in the garage. */
+    playGarageWrench() {
+      if (!this.started) this.init();
+      if (!this.ctx || !this.enabled) return;
+      this._triggerNoiseBurst(0.022, 'bandpass', 2500, 1200, 4.0, 0.085, 0);
+      this._triggerNoiseBurst(0.022, 'bandpass', 3100, 1500, 4.0, 0.07, 0.055);
+      this._triggerNoiseBurst(0.028, 'bandpass', 2100, 950, 3.2, 0.075, 0.115);
+    }
+
+    /** Plays a soft boot footstep matched to ground surface when walking. */
+    playFootstep(surface, running) {
+      if (!this.started) this.init();
+      if (!this.ctx || !this.enabled) return;
+      const now = this.ctx.currentTime;
+      const volScale = running ? 1.25 : 0.85;
+      let fStart = 520, fEnd = 190, q = 1.6, dur = 0.055;
+      if (surface === 'water') {
+        fStart = 1250; fEnd = 480; q = 1.1; dur = 0.11;
+      } else if (surface === 'grass' || surface === 'dirt' || surface === 'sand') {
+        fStart = 820; fEnd = 280; q = 1.2; dur = 0.075;
+      } else if (surface === 'wood') {
+        fStart = 420; fEnd = 150; q = 2.4; dur = 0.06;
+      }
+      this._triggerNoiseBurst(dur, 'bandpass', fStart, fEnd, q, 0.065 * volScale, 0);
+      const thump = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(surface === 'wood' ? 98 : 74, now);
+      thump.frequency.exponentialRampToValueAtTime(32, now + 0.06);
+      g.gain.setValueAtTime(0.055 * volScale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      thump.connect(g);
+      g.connect(this.master);
+      thump.start(now);
+      thump.stop(now + 0.07);
     }
   }
 

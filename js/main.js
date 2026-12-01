@@ -105,7 +105,8 @@
     'Дальняя камера',
     'Ближняя камера',
     'Вид от 1-го лица (Мышь / Q,E — головой, V — курсор)',
-    'Осмотр 3/4'
+    'Осмотр 3/4',
+    'Свободная камера (WASD — полёт, E/Пробел — вверх, Q/Ctrl — вниз, Мышь/V — обзор, Колесо — скорость)'
   ];
 
   function showWebGLError(msg) {
@@ -260,9 +261,36 @@
       bikeRigs[spec.id] = rig;
       bikeColors[spec.id] = {
         bikeHex: spec.color,
-        frameHex: '#' + spec.frameColor.toString(16).padStart(6, '0')
+        frameHex: '#' + spec.frameColor.toString(16).padStart(6, '0'),
+        rimHex: '#' + (spec.rimBlack ? spec.frameColor : 0xeaf0f6).toString(16).padStart(6, '0')
       };
     });
+
+    // Выставочные экземпляры новых мопедов на подиумах внутри Мотосалона (на обеих картах)
+    const showcaseRigs = [];
+    if (world.showroomDisplay) {
+      const displayOrder = ['alpha', 'farmer', 'pilot'];
+      const mountDisplayRow = (spots, targetGroup) => {
+        if (!spots || !targetGroup) return;
+        spots.forEach((spot, idx) => {
+          const dispId = displayOrder[idx % displayOrder.length];
+          const dispSpec = window.SovietMoto.BIKE_SPECS.find((s) => s.id === dispId);
+          if (!dispSpec) return;
+          const dispRig = window.SovietMoto.buildBikeMesh(dispSpec, textures);
+          if (dispRig.riderGroup) dispRig.riderGroup.visible = false;
+          if (dispRig.headlightSpot && dispRig.headlightSpot.parent) {
+            dispRig.headlightSpot.parent.remove(dispRig.headlightSpot);
+          }
+          dispRig.setHeadlightState(false, false);
+          dispRig.root.position.set(spot.x, spot.y, spot.z);
+          dispRig.root.rotation.y = spot.rotY;
+          targetGroup.add(dispRig.root);
+          showcaseRigs.push(dispRig);
+        });
+      };
+      mountDisplayRow(world.showroomDisplay.soviet, world.worldGroup);
+      mountDisplayRow(world.showroomDisplay.test, world.testGroup);
+    }
 
     const riderConfig = {
       facialHair: 'clean',
@@ -279,6 +307,10 @@
     let bikeRig = bikeRigs[currentBikeId];
     bikeRig.root.visible = true;
     physics.setBikeSpec(bikeRig.spec);
+
+    const walkerRig = window.SovietMoto.createWalkerRig(textures, riderConfig);
+    walkerRig.root.visible = false;
+    scene.add(walkerRig.root);
 
     let timeMode = 'day';
     let weatherMode = 'clear';
@@ -346,7 +378,12 @@
 
     function applyCurrentAppearance() {
       const c = bikeColors[currentBikeId];
-      bikeRig.applyAppearance(c.bikeHex, c.frameHex, riderConfig);
+      const bst = physics.getBikeState(currentBikeId);
+      bikeRig.applyAppearance(c.bikeHex, c.frameHex, riderConfig, c.rimHex);
+      if (bikeRig.applyTuning && bst) {
+        bikeRig.applyTuning(bst.tuning);
+      }
+      walkerRig.applyAppearance(riderConfig);
       pushLocalOnlineState();
     }
 
@@ -421,6 +458,7 @@
         physics.teleport(0, 8, 0);
         hud.showToast('Советская карта');
       }
+      syncWalkControlsUI();
       hud.setActiveMapUI(m);
       pushLocalOnlineState();
     }
@@ -433,14 +471,23 @@
       bikeRig.root.visible = true;
       physics.setBikeSpec(bikeRig.spec);
       if (bikeRig.setSidecarEnabled) bikeRig.setSidecarEnabled(physics.isSidecarActive());
+      if (bikeRig.setKickstand) bikeRig.setKickstand(physics.onFoot ? physics.kickstandBlend : 0);
+      if (bikeRig.riderGroup) bikeRig.riderGroup.visible = !physics.onFoot;
       const bst = physics.getBikeState(bikeId);
       if (bikeRig.setDirtLevel) bikeRig.setDirtLevel(bst.dirt || 0);
       applyCurrentAppearance();
       hud.selectBikeCard(bikeId);
       const c = bikeColors[bikeId];
-      hud.syncCustomizationUI(bikeId, c.bikeHex, c.frameHex, riderConfig, bst, bikeRig.spec.twoStroke, physics.uralHasSidecar);
+      hud.syncCustomizationUI(bikeId, c.bikeHex, c.frameHex, riderConfig, bst, bikeRig.spec.twoStroke, physics.uralHasSidecar, c.rimHex);
       pushLocalOnlineState();
       hud.showToast('Мотоцикл: ' + bikeRig.spec.name);
+    }
+
+    function toggleIgnitionAction() {
+      audio.init();
+      const on = physics.toggleIgnition();
+      hud.showToast(on ? '🔑 Зажигание включено' : '🔑 Зажигание выключено');
+      return on;
     }
 
     function toggleRace() {
@@ -459,22 +506,67 @@
       }
     }
 
+    let snapWorkshopCam = false;
+
     hud = new window.SovietMoto.MotoHUD(world, {
       onSelectBike: (id) => switchBike(id),
+      onToggleIgnition: () => toggleIgnitionAction(),
       onBikeColorChange: (hex) => {
+        if (!hud.isWorkshopVisible()) return;
         bikeColors[currentBikeId].bikeHex = hex;
         applyCurrentAppearance();
+        hud.syncWorkshopUI(currentBikeId, bikeColors[currentBikeId].bikeHex, bikeColors[currentBikeId].frameHex, bikeColors[currentBikeId].rimHex, physics.getBikeState(currentBikeId), physics.uralHasSidecar);
       },
       onFrameColorChange: (hex) => {
+        if (!hud.isWorkshopVisible()) return;
         bikeColors[currentBikeId].frameHex = hex;
         applyCurrentAppearance();
+        hud.syncWorkshopUI(currentBikeId, bikeColors[currentBikeId].bikeHex, bikeColors[currentBikeId].frameHex, bikeColors[currentBikeId].rimHex, physics.getBikeState(currentBikeId), physics.uralHasSidecar);
+      },
+      onRimColorChange: (hex) => {
+        if (!hud.isWorkshopVisible()) return;
+        bikeColors[currentBikeId].rimHex = hex;
+        applyCurrentAppearance();
+        hud.syncWorkshopUI(currentBikeId, bikeColors[currentBikeId].bikeHex, bikeColors[currentBikeId].frameHex, bikeColors[currentBikeId].rimHex, physics.getBikeState(currentBikeId), physics.uralHasSidecar);
       },
       onResetBikeColor: () => {
+        if (!hud.isWorkshopVisible()) return bikeColors[currentBikeId];
         const spec = bikeRig.spec;
         bikeColors[currentBikeId].bikeHex = spec.color;
         bikeColors[currentBikeId].frameHex = '#' + spec.frameColor.toString(16).padStart(6, '0');
+        bikeColors[currentBikeId].rimHex = '#' + (spec.rimBlack ? spec.frameColor : 0xeaf0f6).toString(16).padStart(6, '0');
         applyCurrentAppearance();
+        if (audio.playGarageWrench) audio.playGarageWrench();
         return bikeColors[currentBikeId];
+      },
+      onTuningChange: (patch) => {
+        if (!hud.isWorkshopVisible()) return;
+        physics.setBikeTuning(patch, currentBikeId);
+        if (audio.playGarageWrench) audio.playGarageWrench();
+        applyCurrentAppearance();
+        const c = bikeColors[currentBikeId];
+        hud.syncWorkshopUI(currentBikeId, c.bikeHex, c.frameHex, c.rimHex, physics.getBikeState(currentBikeId), physics.uralHasSidecar);
+      },
+      onResetTuning: () => {
+        if (!hud.isWorkshopVisible()) return;
+        physics.setBikeTuning({
+          engineStage: 0,
+          carbStage: 0,
+          exhaustType: 'stock',
+          gearing: 'stock',
+          suspensionStage: 0,
+          tireType: 'road',
+          windshield: 'none',
+          headlightType: 'stock',
+          topCase: false,
+          auxLight: false,
+          crashBars: !!bikeRig.spec.hasCrashBars
+        }, currentBikeId);
+        if (audio.playGarageWrench) audio.playGarageWrench();
+        applyCurrentAppearance();
+        const c = bikeColors[currentBikeId];
+        hud.syncWorkshopUI(currentBikeId, c.bikeHex, c.frameHex, c.rimHex, physics.getBikeState(currentBikeId), physics.uralHasSidecar);
+        hud.showToast('Детали и тюнинг сброшены к заводским');
       },
       onRiderChange: (patch) => {
         Object.assign(riderConfig, patch);
@@ -495,11 +587,13 @@
         hud.showToast('Бак слит (0%) — зажмите W, чтобы толкать за рога');
       },
       onRepairCpg: () => {
+        if (!hud.isWorkshopVisible()) return;
         physics.repairCpg();
         pushLocalOnlineState();
         hud.showToast('ЦПГ перебрана: ресурс 100%!');
       },
       onWashBike: () => {
+        if (!hud.isWorkshopVisible()) return;
         physics.washCurrentBike();
         if (bikeRig.setDirtLevel) bikeRig.setDirtLevel(0);
         hud.syncCustomizationUI(
@@ -509,11 +603,13 @@
           riderConfig,
           physics.getBikeState(currentBikeId),
           bikeRig.spec.twoStroke,
-          physics.uralHasSidecar
+          physics.uralHasSidecar,
+          bikeColors[currentBikeId].rimHex
         );
         hud.showToast('Мотоцикл отмыт до блеска!');
       },
       onToggleUralSidecar: (enabled) => {
+        if (!hud.isWorkshopVisible()) return;
         physics.setUralSidecar(enabled);
         if (bikeRig.setSidecarEnabled) bikeRig.setSidecarEnabled(physics.isSidecarActive());
         hud.syncCustomizationUI(
@@ -523,8 +619,10 @@
           riderConfig,
           physics.getBikeState(currentBikeId),
           bikeRig.spec.twoStroke,
-          physics.uralHasSidecar
+          physics.uralHasSidecar,
+          bikeColors[currentBikeId].rimHex
         );
+        if (audio.playGarageWrench) audio.playGarageWrench();
         hud.showToast(enabled ? 'Коляска Урала установлена' : 'Коляска снята: Урал-одиночка');
         pushLocalOnlineState();
       },
@@ -570,21 +668,35 @@
           switchMapMode(targetPeer.mapMode);
         }
         const rt = targetPeer.cur;
-        const ry = rt.yaw || 0;
-        const sx = rt.x + Math.cos(ry) * 2.2;
-        const sz = rt.z - Math.sin(ry) * 2.2;
+        const ry = (rt.onFoot ? rt.wyaw : rt.yaw) || 0;
+        const tx = rt.onFoot ? rt.wx : rt.x;
+        const tz = rt.onFoot ? rt.wz : rt.z;
+        const sx = tx + Math.cos(ry) * 2.2;
+        const sz = tz - Math.sin(ry) * 2.2;
         physics.teleport(sx, sz, ry);
+        syncWalkControlsUI();
         hud.showToast(`Перемещение к игроку ${targetPeer.name}`);
       },
       onDriveStart: () => {
         audio.init();
-        if (!physics.engineStarted) {
+        if (physics.onFoot) {
+          physics.mountBike(true);
+          syncWalkControlsUI();
+        }
+        if (!physics.ignitionOn) {
+          hud.showToast('🔑 Поверните ключ зажигания [I] или кликните по замку, затем [K]');
+        } else if (!physics.engineStarted) {
           physics.triggerKickstart();
         }
       },
       onToggleRace: () => toggleRace(),
       onRecoverRoad: () => {
+        if (physics.onFoot) {
+          toggleWalkModeAction(true);
+          return;
+        }
         physics.recoverToRoad();
+        syncWalkControlsUI();
         hud.showToast('Возврат на дорогу');
       },
       onToggleSound: () => {
@@ -603,6 +715,19 @@
       onMenuVisibilityChange: (visible) => {
         if (visible) clearTouchInputs();
       },
+      onWorkshopVisibilityChange: (visible) => {
+        if (visible) {
+          clearTouchInputs();
+          orbitYawOffset = 0;
+          orbitPitchOffset = 0;
+          orbitZoomOffset = 0;
+          snapWorkshopCam = true;
+        } else {
+          orbitYawOffset = 0;
+          orbitPitchOffset = 0;
+          orbitZoomOffset = 0;
+        }
+      },
       onSetMapMode: (mode) => switchMapMode(mode),
       onSetTime: (mode) => applyEnvironment(mode, weatherMode, { broadcast: true }),
       onSetWeather: (w) => applyEnvironment(timeMode, w, { broadcast: true }),
@@ -617,12 +742,15 @@
       onTeleport: (spawnId) => {
         const spawns = {
           test_start: [0, 12, 0],
+          test_garage: [-15.5, 14, Math.PI * 0.5],
+          test_showroom: [11, 12, -Math.PI * 0.5],
           test_bumps: [-15, -4, 0],
           test_ramps: [0, -18, 0],
           test_table: [-32, -4, 0],
           test_moguls: [15, -4, 0],
           test_mud: [50, -4, 0],
-          garage: [0, 8, 0],
+          garage: [-15.5, 6.4, Math.PI * 0.5],
+          showroom: [8.5, 0, -Math.PI * 0.5],
           village: [0, -180, 0],
           industrial: [315, -210, 0.3],
           airfield: [-110, 287, Math.PI / 2],
@@ -635,6 +763,7 @@
         }
         const s = spawns[spawnId] || (world.getMapMode() === 'test' ? spawns.test_start : spawns.garage);
         physics.teleport(s[0], s[1], s[2]);
+        syncWalkControlsUI();
         hud.showToast('Перемещение выполнено');
       }
     });
@@ -647,6 +776,7 @@
     physics.onKickFail = (attempt, needed, cpgHealth) => {
       hud.showToast(`Износ ЦПГ ${Math.round(cpgHealth)}% (${attempt}/${needed})`);
     };
+    physics.onIgnitionOff = () => hud.showToast('🔑 Включите зажигание [I] или кликните по замку!');
     physics.onKickStart = (ok) => multiplayer.sendKick(ok);
     physics.onGearShift = (dir) => multiplayer.sendShift(dir);
 
@@ -676,11 +806,14 @@
     hud.updateOnlineUI(multiplayer.getStatusSnapshot());
     pushLocalOnlineState();
 
-    // Свободный осмотр мышью / пальцем вокруг мотоцикла и вращение головой от 1-го лица
+    // Свободный осмотр мышью / пальцем вокруг мотоцикла, вращение головой и клик по замку зажигания
     let dragOrbitActive = false;
     let camPointerId = null;
     let dragLastX = 0;
     let dragLastY = 0;
+    let dragTravelDist = 0;
+    const clickRaycaster = new THREE.Raycaster();
+    const clickNdc = new THREE.Vector2();
     let orbitYawOffset = 0;
     let orbitPitchOffset = 0;
     let orbitZoomOffset = 0;
@@ -688,10 +821,42 @@
     let headPitchTarget = 0;
     let headYaw = 0;
     let headPitch = 0;
+    let preFreeCameraMode = 0;
+    let freeCamYaw = 0;
+    let freeCamPitch = -0.22;
+    let freeCamSpeed = 5.5;
+    const freeCamPos = new THREE.Vector3();
+    let walkCamYaw = 0;
+    let lastWalkOrbitAt = -10000;
 
     function resetHeadLook() {
       headYawTarget = 0;
       headPitchTarget = 0;
+    }
+
+    function initFreeCamera() {
+      const anchor = physics.onFoot ? physics.walkerPos : physics.pos;
+      const baseYaw = physics.onFoot ? walkCamYaw : physics.yaw;
+      const lookTarget = new THREE.Vector3(anchor.x, anchor.y + (physics.onFoot ? 1.15 : 0.58), anchor.z);
+      if (cameraMode === 2) {
+        const fX = -Math.sin(baseYaw);
+        const fZ = -Math.cos(baseYaw);
+        const rX = Math.cos(baseYaw);
+        const rZ = -Math.sin(baseYaw);
+        freeCamPos.set(
+          anchor.x + rX * 1.65 - fX * 1.15,
+          anchor.y + 1.05,
+          anchor.z + rZ * 1.65 - fZ * 1.15
+        );
+      } else {
+        freeCamPos.copy(camera.position);
+      }
+      const dx = lookTarget.x - freeCamPos.x;
+      const dy = lookTarget.y - freeCamPos.y;
+      const dz = lookTarget.z - freeCamPos.z;
+      const horiz = Math.max(0.01, Math.hypot(dx, dz));
+      freeCamYaw = Math.atan2(-dx, -dz);
+      freeCamPitch = Math.max(-1.45, Math.min(1.45, Math.atan2(dy, horiz)));
     }
 
     function releasePointerLock() {
@@ -705,7 +870,7 @@
     }
 
     function toggleFirstPersonPointerLock() {
-      if (cameraMode !== 2 || hud.isGarageVisible()) return;
+      if ((cameraMode !== 2 && cameraMode !== 4) || hud.isAnyModalVisible()) return;
       try {
         if (document.pointerLockElement === canvas) {
           releasePointerLock();
@@ -720,11 +885,34 @@
       }
     }
 
+    function tryInteractDashboardLock(e) {
+      if (hud.isAnyModalVisible() || !bikeRig || !bikeRig.ignitionHitTargets || !bikeRig.ignitionHitTargets.length) {
+        return false;
+      }
+      if (document.pointerLockElement === canvas) {
+        clickNdc.set(0, 0);
+      } else {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return false;
+        clickNdc.set(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+      }
+      clickRaycaster.setFromCamera(clickNdc, camera);
+      const hits = clickRaycaster.intersectObjects(bikeRig.ignitionHitTargets, false);
+      if (hits && hits.length > 0 && hits[0].distance <= 2.4) {
+        toggleIgnitionAction();
+        return true;
+      }
+      return false;
+    }
+
     canvas.addEventListener('contextmenu', (e) => {
-      if (cameraMode === 2 && !hud.isGarageVisible()) e.preventDefault();
+      if ((cameraMode === 2 || cameraMode === 4) && !hud.isAnyModalVisible()) e.preventDefault();
     });
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0 && !(e.button === 2 && cameraMode === 2 && !hud.isGarageVisible())) {
+      if (e.pointerType === 'mouse' && e.button !== 0 && !(e.button === 2 && (cameraMode === 2 || cameraMode === 4) && !hud.isAnyModalVisible())) {
         return;
       }
       if (camPointerId === null) {
@@ -732,29 +920,48 @@
         camPointerId = e.pointerId;
         dragLastX = e.clientX;
         dragLastY = e.clientY;
+        dragTravelDist = 0;
       }
     });
     canvas.addEventListener('dblclick', () => {
-      if (cameraMode === 2 && !hud.isGarageVisible()) {
+      if ((cameraMode === 2 || cameraMode === 4) && !hud.isAnyModalVisible()) {
         toggleFirstPersonPointerLock();
       }
     });
     canvas.addEventListener('wheel', (e) => {
-      if (!hud.isGarageVisible()) return;
-      orbitZoomOffset = Math.max(-0.9, Math.min(1.4, orbitZoomOffset + Math.sign(e.deltaY) * 0.16));
+      if (hud.isAnyModalVisible()) {
+        orbitZoomOffset = Math.max(-0.95, Math.min(1.4, orbitZoomOffset + Math.sign(e.deltaY) * 0.16));
+      } else if (cameraMode === 4) {
+        freeCamSpeed = Math.max(0.6, Math.min(45, freeCamSpeed * (e.deltaY < 0 ? 1.18 : 1 / 1.18)));
+        hud.showToast(`Скорость камеры: ${freeCamSpeed.toFixed(1)} м/с`);
+      }
     }, { passive: true });
     window.addEventListener('pointermove', (e) => {
-      const lockedFp = (document.pointerLockElement === canvas && cameraMode === 2 && !hud.isGarageVisible());
-      if (!lockedFp && (!dragOrbitActive || e.pointerId !== camPointerId)) return;
+      const lockedLook = (document.pointerLockElement === canvas && (cameraMode === 2 || cameraMode === 4) && !hud.isAnyModalVisible());
+      if (!lockedLook && (!dragOrbitActive || e.pointerId !== camPointerId)) return;
 
-      const dx = lockedFp ? (e.movementX || 0) : (e.clientX - dragLastX);
-      const dy = lockedFp ? (e.movementY || 0) : (e.clientY - dragLastY);
+      const dx = lockedLook ? (e.movementX || 0) : (e.clientX - dragLastX);
+      const dy = lockedLook ? (e.movementY || 0) : (e.clientY - dragLastY);
+      dragTravelDist += Math.hypot(dx, dy);
       dragLastX = e.clientX;
       dragLastY = e.clientY;
 
-      if (cameraMode === 2 && !hud.isGarageVisible()) {
-        headYawTarget = Math.max(-2.35, Math.min(2.35, headYawTarget - dx * 0.0065));
-        headPitchTarget = Math.max(-0.72, Math.min(0.68, headPitchTarget - dy * 0.0055));
+      if (cameraMode === 2 && !hud.isAnyModalVisible()) {
+        if (physics.onFoot) {
+          walkCamYaw -= dx * 0.0065;
+          headPitchTarget = Math.max(-1.18, Math.min(1.05, headPitchTarget - dy * 0.0055));
+          lastWalkOrbitAt = performance.now();
+        } else {
+          headYawTarget = Math.max(-2.35, Math.min(2.35, headYawTarget - dx * 0.0065));
+          headPitchTarget = Math.max(-0.72, Math.min(0.68, headPitchTarget - dy * 0.0055));
+        }
+      } else if (cameraMode === 4 && !hud.isAnyModalVisible()) {
+        freeCamYaw -= dx * 0.0055;
+        freeCamPitch = Math.max(-1.48, Math.min(1.48, freeCamPitch - dy * 0.0050));
+      } else if (physics.onFoot && !hud.isAnyModalVisible()) {
+        walkCamYaw -= dx * 0.008;
+        orbitPitchOffset = Math.max(-0.3, Math.min(0.65, orbitPitchOffset + dy * 0.005));
+        lastWalkOrbitAt = performance.now();
       } else {
         orbitYawOffset -= dx * 0.008;
         orbitPitchOffset = Math.max(-0.3, Math.min(0.65, orbitPitchOffset + dy * 0.005));
@@ -762,8 +969,12 @@
     });
     const endCamDrag = (e) => {
       if (camPointerId === null || e.pointerId === camPointerId) {
+        const wasTap = (dragTravelDist < 7) && (e.type === 'pointerup') && (e.pointerType !== 'mouse' || e.button === 0);
         dragOrbitActive = false;
         camPointerId = null;
+        if (wasTap) {
+          tryInteractDashboardLock(e);
+        }
       }
     };
     window.addEventListener('pointerup', endCamDrag);
@@ -791,6 +1002,10 @@
 
     const keyInput = {
       up: false, down: false, left: false, right: false, space: false, shift: false,
+      lookLeft: false, lookRight: false, ctrl: false, alt: false
+    };
+    const FREE_CAM_IDLE_INPUT = {
+      up: false, down: false, left: false, right: false, space: false, shift: false,
       lookLeft: false, lookRight: false
     };
     const touchInput = {
@@ -812,12 +1027,30 @@
       input.lookRight = keyInput.lookRight;
     }
 
-    function cycleCameraMode() {
-      cameraMode = (cameraMode + 1) % CAMERA_MODES.length;
+    function applyCameraMode(nextMode) {
+      const prev = cameraMode;
+      if (nextMode === 4 && prev !== 4) {
+        preFreeCameraMode = prev;
+        initFreeCamera();
+      }
+      cameraMode = nextMode;
       orbitYawOffset = 0;
       orbitPitchOffset = 0;
       resetHeadLook();
-      if (cameraMode !== 2) releasePointerLock();
+      if (cameraMode !== 2 && cameraMode !== 4) releasePointerLock();
+      hud.showToast(CAMERA_MODES[cameraMode]);
+    }
+
+    function cycleCameraMode() {
+      applyCameraMode((cameraMode + 1) % CAMERA_MODES.length);
+    }
+
+    function toggleFreeCameraMode() {
+      if (cameraMode === 4) {
+        applyCameraMode(preFreeCameraMode === 4 ? 0 : preFreeCameraMode);
+      } else {
+        applyCameraMode(4);
+      }
     }
 
     function toggleHeadlightAction() {
@@ -830,8 +1063,68 @@
       multiplayer.sendHorn();
     }
 
+    function syncWalkControlsUI() {
+      const onFoot = !!physics.onFoot;
+      const topBtn = document.getElementById('btn-walk');
+      if (topBtn) {
+        topBtn.classList.toggle('active-mode', onFoot);
+        const lbl = topBtn.querySelector('.walk-label');
+        if (lbl) lbl.textContent = onFoot ? 'На байк' : 'Пешком';
+      }
+      const tcWalk = document.getElementById('tc-walk');
+      if (tcWalk) {
+        tcWalk.classList.toggle('on', onFoot);
+        tcWalk.textContent = onFoot ? 'На байк' : 'Пешком';
+      }
+      const tcGas = document.getElementById('tc-gas');
+      const tcBrake = document.getElementById('tc-brake');
+      const tcDrift = document.getElementById('tc-drift');
+      const tcBoost = document.getElementById('tc-boost');
+      const tcRecover = document.getElementById('tc-recover');
+      if (tcGas) tcGas.textContent = onFoot ? 'ИДТИ' : 'ГАЗ';
+      if (tcBrake) tcBrake.textContent = onFoot ? 'НАЗАД' : 'ТОРМОЗ';
+      if (tcDrift) tcDrift.textContent = onFoot ? 'ПРЫЖОК' : 'ДРИФТ';
+      if (tcBoost) tcBoost.textContent = onFoot ? 'БЕГ' : 'ФОРСАЖ';
+      if (tcRecover) tcRecover.textContent = onFoot ? 'К байку' : 'Дорога';
+    }
+
+    function toggleWalkModeAction(forceReturn) {
+      audio.init();
+      const res = (physics.onFoot && forceReturn) ? physics.mountBike(true) : physics.toggleOnFoot();
+      if (!res.ok) {
+        if (res.reason === 'fast') hud.showToast('Притормозите (<15 км/ч), чтобы слезть');
+        else if (res.reason === 'airborne') hud.showToast('Нельзя слезть в прыжке');
+        else if (res.reason === 'far') hud.showToast('Подойдите к мотоциклу ближе ([R] — вернуться на байк)');
+        return false;
+      }
+      if (physics.onFoot) {
+        walkCamYaw = physics.walkerYaw;
+        orbitYawOffset = 0;
+        orbitPitchOffset = 0.06;
+        lastWalkOrbitAt = performance.now();
+        resetHeadLook();
+        hud.showToast('Пешком: WASD • Shift — бег • Пробел — прыжок • U — сесть');
+      } else {
+        orbitYawOffset = 0;
+        orbitPitchOffset = 0;
+        resetHeadLook();
+        hud.showToast('Вы сели на мотоцикл');
+      }
+      syncWalkControlsUI();
+      return true;
+    }
+
     function triggerKickOrStopAction() {
       audio.init();
+      if (physics.onFoot) {
+        if (physics.engineStarted) {
+          physics.toggleEngine();
+          hud.showToast('Двигатель заглушен');
+        } else {
+          hud.showToast('Сначала сядьте на мотоцикл [U]');
+        }
+        return;
+      }
       if (physics.engineStarted) {
         if (Math.abs(physics.speed) < 2.2) {
           physics.toggleEngine();
@@ -952,14 +1245,31 @@
         fn();
       });
     };
+    bindActionTap('tc-ign', toggleIgnitionAction);
     bindActionTap('tc-kick', triggerKickOrStopAction);
     bindActionTap('tc-light', toggleHeadlightAction);
     bindActionTap('tc-cam', cycleCameraMode);
     bindActionTap('tc-horn', triggerHornAction);
+    bindActionTap('tc-walk', () => toggleWalkModeAction(false));
+    bindActionTap('tc-turn-left', () => physics.toggleTurnSignal(1));
+    bindActionTap('tc-turn-hazard', () => physics.toggleTurnSignal(3));
+    bindActionTap('tc-turn-right', () => physics.toggleTurnSignal(2));
     bindActionTap('tc-recover', () => {
-      physics.recoverToRoad();
-      hud.showToast('Возврат на дорогу');
+      if (physics.onFoot) {
+        toggleWalkModeAction(true);
+      } else {
+        physics.recoverToRoad();
+        hud.showToast('Возврат на дорогу');
+      }
     });
+    const topWalkBtn = document.getElementById('btn-walk');
+    if (topWalkBtn) {
+      topWalkBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        toggleWalkModeAction(false);
+        if (topWalkBtn.blur) topWalkBtn.blur();
+      });
+    }
 
     window.addEventListener('touchstart', () => {
       if (!seenTouch) {
@@ -998,19 +1308,29 @@
         }
         releasePointerLock();
         hud.toggleGarage();
+        if (!hud.isAnyModalVisible() && document.activeElement && document.activeElement.blur) {
+          document.activeElement.blur();
+        }
         return;
       }
 
-      if (code === 'KeyY' && !e.repeat && !hud.isGarageVisible()) {
+      if (code === 'KeyY' && !e.repeat && !hud.isAnyModalVisible()) {
         e.preventDefault();
         hud.openChat();
+        return;
+      }
+
+      if (hud.isWorkshopVisible() && code === 'Enter') {
+        hud.setWorkshopVisible(false);
         return;
       }
 
       if (hud.isGarageVisible() && code === 'Enter') {
         hud.setGarageVisible(false);
         audio.init();
-        if (!physics.engineStarted) {
+        if (!physics.ignitionOn) {
+          hud.showToast('Включите зажигание [I] или кликните по ключу в замке!');
+        } else if (!physics.engineStarted) {
           physics.triggerKickstart();
         }
         return;
@@ -1024,6 +1344,8 @@
       if (code === 'KeyE') keyInput.lookRight = true;
       if (code === 'Space') keyInput.space = true;
       if (code === 'ShiftLeft' || code === 'ShiftRight') keyInput.shift = true;
+      if (code === 'ControlLeft' || code === 'ControlRight') keyInput.ctrl = true;
+      if (code === 'AltLeft' || code === 'AltRight') keyInput.alt = true;
       syncCombinedInput();
 
       if (!e.repeat) {
@@ -1031,18 +1353,26 @@
         if (code === 'Digit2') switchBike('ural');
         if (code === 'Digit3') switchBike('jawa');
         if (code === 'Digit4') switchBike('voskhod');
+        if (code === 'Digit5') switchBike('alpha');
+        if (code === 'Digit6') switchBike('farmer');
+        if (code === 'Digit7') switchBike('pilot');
         if (code === 'KeyC') cycleCameraMode();
-        if (code === 'KeyV' && cameraMode === 2 && !hud.isGarageVisible()) {
+        if (code === 'KeyP') toggleFreeCameraMode();
+        if (code === 'KeyV' && (cameraMode === 2 || cameraMode === 4) && !hud.isAnyModalVisible()) {
           if (document.pointerLockElement === canvas) {
             releasePointerLock();
-            resetHeadLook();
-          } else if (Math.abs(headYawTarget) > 0.04 || Math.abs(headPitchTarget) > 0.04) {
+            if (cameraMode === 2) resetHeadLook();
+          } else if (cameraMode === 2 && (Math.abs(headYawTarget) > 0.04 || Math.abs(headPitchTarget) > 0.04)) {
             resetHeadLook();
           } else {
             toggleFirstPersonPointerLock();
           }
         }
+        if (code === 'KeyI' && !hud.isAnyModalVisible()) toggleIgnitionAction();
         if (code === 'KeyL') toggleHeadlightAction();
+        if (code === 'KeyZ') physics.toggleTurnSignal(1);
+        if (code === 'KeyX') physics.toggleTurnSignal(2);
+        if (code === 'KeyB') physics.toggleTurnSignal(3);
         if (code === 'KeyH') triggerHornAction();
         if (code === 'KeyT') {
           const nextIdx = (TIME_ORDER.indexOf(timeMode) + 1) % TIME_ORDER.length;
@@ -1050,7 +1380,9 @@
           applyEnvironment(nextMode, weatherMode, { broadcast: true });
         }
         if (code === 'KeyR') {
-          if (physics.fallen) {
+          if (physics.onFoot) {
+            toggleWalkModeAction(true);
+          } else if (physics.fallen) {
             physics.recoverFromFall();
           } else {
             physics.recoverToRoad();
@@ -1063,9 +1395,16 @@
         if (code === 'KeyM') {
           switchMapMode(world.getMapMode() === 'test' ? 'soviet' : 'test');
         }
+        if (code === 'KeyU' && !hud.isAnyModalVisible()) {
+          toggleWalkModeAction(false);
+        }
         if (code === 'KeyK') triggerKickOrStopAction();
-        if (code === 'KeyG' && activeServiceZone && !hud.isGarageVisible()) {
-          confirmServiceZoneAction();
+        if (code === 'KeyG' && !hud.isAnyModalVisible()) {
+          if (activeServiceZone) {
+            confirmServiceZoneAction();
+          } else if (physics.onFoot) {
+            toggleWalkModeAction(false);
+          }
         }
       }
     });
@@ -1080,6 +1419,8 @@
       if (code === 'KeyE') keyInput.lookRight = false;
       if (code === 'Space') keyInput.space = false;
       if (code === 'ShiftLeft' || code === 'ShiftRight') keyInput.shift = false;
+      if (code === 'ControlLeft' || code === 'ControlRight') keyInput.ctrl = false;
+      if (code === 'AltLeft' || code === 'AltRight') keyInput.alt = false;
       syncCombinedInput();
     });
 
@@ -1145,7 +1486,8 @@
       riderConfig,
       physics.getBikeState(currentBikeId),
       bikeRig.spec.twoStroke,
-      physics.uralHasSidecar
+      physics.uralHasSidecar,
+      bikeColors[currentBikeId].rimHex
     );
 
     // Автоматический вход на общий сервер при запуске (если известен URL сервера)
@@ -1168,17 +1510,35 @@
         pushLocalOnlineState();
         hud.showToast('АЗС-76: Залит полный бак с вашей смесью!');
       } else if (activeServiceZone.id === 'garage') {
-        physics.repairCpg();
-        physics.refuelCurrentBike();
-        pushLocalOnlineState();
-        hud.showToast('ГСК «Сигнал»: ЦПГ восстановлена и бак заправлен!');
+        if (physics.onFoot) {
+          physics.mountBike(true);
+          syncWalkControlsUI();
+        }
+        const c = bikeColors[currentBikeId];
+        hud.syncWorkshopUI(
+          currentBikeId,
+          c.bikeHex,
+          c.frameHex,
+          c.rimHex,
+          physics.getBikeState(currentBikeId),
+          physics.uralHasSidecar
+        );
+        hud.openWorkshopTab('paint');
+        hud.setWorkshopVisible(true);
+      } else if (activeServiceZone.id === 'showroom') {
+        hud.openTab('bike');
+        hud.setGarageVisible(true);
       }
     }
 
     if (zoneActionBtn) {
       zoneActionBtn.addEventListener('click', (e) => {
         e.preventDefault();
-        confirmServiceZoneAction();
+        if (activeServiceZone) {
+          confirmServiceZoneAction();
+        } else if (physics.onFoot) {
+          toggleWalkModeAction(false);
+        }
       });
     }
 
@@ -1191,6 +1551,7 @@
       switchMapMode,
       applyTimeOfDay,
       applyEnvironment,
+      toggleWalk: toggleWalkModeAction,
       getEnvironment: () => ({ timeMode, weatherMode }),
       getCameraMode: () => cameraMode
     };
@@ -1199,6 +1560,7 @@
     const tmpCamDir = new THREE.Vector3();
     const tmpCamRight = new THREE.Vector3();
     const tmpFpEye = new THREE.Vector3();
+    const tmpWorkshopAnchor = new THREE.Vector3();
 
     function animate(now) {
       requestAnimationFrame(animate);
@@ -1207,21 +1569,44 @@
 
       const isNight = TIME_PRESETS[timeMode].isNight;
       const inMenu = hud.isGarageVisible();
+      const inWorkshop = hud.isWorkshopVisible();
+      const inModal = inMenu || inWorkshop;
       const curMapMode = world.getMapMode ? world.getMapMode() : 'test';
-      traffic.update(dt, isNight, physics.pos);
+      const workshopBayX = -24.2;
+      const workshopBayZ = curMapMode === 'soviet' ? 6.4 : 14.0;
+      const workshopBayY = curMapMode === 'soviet' ? 1.285 : 0.045;
+      const actorPosPre = physics.onFoot ? physics.walkerPos : physics.pos;
+      traffic.update(dt, isNight, actorPosPre);
 
-      if (!inMenu) {
+      if (!inModal) {
+        if (physics.onFoot && cameraMode !== 4) {
+          if (input.lookLeft) {
+            walkCamYaw += dt * 2.0;
+            lastWalkOrbitAt = now;
+          }
+          if (input.lookRight) {
+            walkCamYaw -= dt * 2.0;
+            lastWalkOrbitAt = now;
+          }
+        }
+        const walkViewYaw = cameraMode === 2 ? walkCamYaw : (walkCamYaw + orbitYawOffset);
         const remoteCols = multiplayer.getRemoteColliders(curMapMode);
-        physics.update(dt, input, bikeRig, traffic.getObstacles(), remoteCols);
+        physics.update(dt, cameraMode === 4 ? FREE_CAM_IDLE_INPUT : input, bikeRig, traffic.getObstacles(), remoteCols, walkViewYaw);
       } else {
         menuSpinTime += dt;
         const hasSc = physics.isSidecarActive();
         const standLean = hasSc ? 0 : 0.068;
-        bikeRig.root.position.set(physics.pos.x, physics.pos.y, physics.pos.z);
-        bikeRig.root.rotation.y = physics.yaw;
+        if (inWorkshop) {
+          bikeRig.root.position.set(workshopBayX, workshopBayY, workshopBayZ);
+          bikeRig.root.rotation.y = -Math.PI * 0.5;
+        } else {
+          bikeRig.root.position.set(physics.pos.x, physics.pos.y, physics.pos.z);
+          bikeRig.root.rotation.y = physics.yaw;
+        }
         bikeRig.chassis.position.y = 0;
         bikeRig.chassis.rotation.set(0, 0, standLean, 'YXZ');
         bikeRig.forkGroup.rotation.y = 0;
+        if (bikeRig.setKickstand) bikeRig.setKickstand(0);
         if (bikeRig.updateSuspension) {
           bikeRig.updateSuspension(0, 0, 0);
         }
@@ -1257,58 +1642,85 @@
         audio.update(0.12, 0, 0, 'asphalt', false, false, { stalled: true });
       }
 
+      const lightsLit = headlightOn && physics.ignitionOn;
       if (bikeRig.updateInstruments) {
-        const curKmh = inMenu ? 0 : Math.abs(physics.speed) * 3.6;
-        bikeRig.updateInstruments(curKmh, physics.rpmNorm, physics.gear, headlightOn, isNight, !inMenu && physics.engineRunning);
+        const curKmh = inModal ? 0 : Math.abs(physics.speed) * 3.6;
+        bikeRig.updateInstruments(
+          curKmh,
+          physics.rpmNorm,
+          physics.gear,
+          lightsLit,
+          isNight,
+          !inModal && physics.engineRunning,
+          physics.ignitionOn,
+          physics.ignitionBlend
+        );
       }
 
       particles.update(dt);
 
-      bikeRig.headlightSpot.intensity = headlightOn ? (isNight ? 4.8 : 1.6) : 0;
+      const isLedHl = bikeRig.isLedHeadlight && bikeRig.isLedHeadlight();
+      bikeRig.headlightSpot.intensity = lightsLit ? ((isNight ? 4.8 : 1.6) * (isLedHl ? 1.25 : 1.0)) : 0;
       if (bikeRig.setHeadlightState) {
-        bikeRig.setHeadlightState(headlightOn, isNight);
+        bikeRig.setHeadlightState(lightsLit, isNight, physics.ignitionOn || inWorkshop);
       } else {
-        bikeRig.headlightLensMat.emissiveIntensity = headlightOn ? 1.5 : 0.1;
+        bikeRig.headlightLensMat.emissiveIntensity = lightsLit ? 1.5 : 0.1;
       }
 
+      const actorPos = inWorkshop
+        ? tmpWorkshopAnchor.set(workshopBayX, workshopBayY, workshopBayZ)
+        : ((physics.onFoot && !inModal) ? physics.walkerPos : physics.pos);
       const sp = TIME_PRESETS[timeMode].sunPos;
-      sunLight.position.set(physics.pos.x + sp[0], physics.pos.y + sp[1], physics.pos.z + sp[2]);
-      sunLight.target.position.copy(physics.pos);
+      sunLight.position.set(actorPos.x + sp[0], actorPos.y + sp[1], actorPos.z + sp[2]);
+      sunLight.target.position.copy(actorPos);
 
       const isSovietMap = (world.getMapMode && world.getMapMode() === 'soviet');
 
-      // Интерактивные маркеры у АЗС №76 и Гаражного кооператива ГСК «Сигнал»
+      for (let i = 0; i < showcaseRigs.length; i++) {
+        showcaseRigs[i].root.rotation.y += dt * 0.25;
+      }
+
+      // Интерактивные маркеры у АЗС №76, 3D Гаража и Мотосалона (доступны и пешком!)
       activeServiceZone = null;
-      if (isSovietMap && world.serviceZones) {
+      if (world.serviceZones) {
         const zones = world.serviceZones;
         for (let i = 0; i < zones.length; i++) {
           const zn = zones[i];
           if (zn.beaconMesh) {
             zn.beaconMesh.rotation.y += dt * 1.6;
-            zn.beaconMesh.position.y = zn.baseY + 0.95 + Math.sin(now * 0.003 + i) * 0.14;
+            zn.beaconMesh.position.y = zn.baseY + (zn.beaconHeight || 0.95) + Math.sin(now * 0.003 + i) * 0.14;
           }
-          if (!inMenu && Math.hypot(physics.pos.x - zn.x, physics.pos.z - zn.z) <= zn.radius) {
+          if (!inModal && Math.hypot(actorPos.x - zn.x, actorPos.z - zn.z) <= zn.radius) {
             activeServiceZone = zn;
           }
         }
       }
+      const distToParkedBike = Math.hypot(physics.walkerPos.x - physics.pos.x, physics.walkerPos.z - physics.pos.z);
+      const canMountNearbyBike = physics.onFoot && !inModal && !activeServiceZone && distToParkedBike <= 3.8;
       if (zoneActionBtn) {
-        if (activeServiceZone && !inMenu) {
+        if (activeServiceZone && !inModal) {
           zoneActionBtn.style.display = 'block';
           zoneActionBtn.classList.toggle('garage-zone', activeServiceZone.id === 'garage');
+          zoneActionBtn.classList.toggle('showroom-zone', activeServiceZone.id === 'showroom');
           zoneActionBtn.textContent = activeServiceZone.id === 'azs'
             ? '⛽ АЗС-76: Заправить бак [G]'
-            : '🔧 ГСК «Сигнал»: Ремонт ЦПГ + Бак [G]';
+            : (activeServiceZone.id === 'showroom'
+              ? '🏍 Мотосалон: Выбрать технику [G]'
+              : '🔧 3D Гараж: Тюнинг и покраска [G]');
+        } else if (canMountNearbyBike) {
+          zoneActionBtn.style.display = 'block';
+          zoneActionBtn.classList.remove('garage-zone', 'showroom-zone');
+          zoneActionBtn.textContent = '🏍 Сесть на мотоцикл [U / G]';
         } else {
           zoneActionBtn.style.display = 'none';
         }
       }
 
       if (raceState.active) {
-        if (!inMenu) raceState.elapsed += dt;
+        if (!inModal) raceState.elapsed += dt;
         cpRing.rotation.y += dt * 1.8;
         const cp = raceState.target;
-        if (Math.hypot(physics.pos.x - cp.x, physics.pos.z - cp.z) < 7.5) {
+        if (Math.hypot(actorPos.x - cp.x, actorPos.z - cp.z) < 7.5) {
           audio.playCheckpoint();
           raceState.index++;
           if (raceState.index >= raceState.total) {
@@ -1328,9 +1740,46 @@
         }
       }
 
-      const isFirstPerson = (!inMenu && cameraMode === 2);
-      bikeRig.riderGroup.visible = true;
-      if (bikeRig.setFirstPerson) bikeRig.setFirstPerson(isFirstPerson);
+      const isFirstPerson = (!inModal && cameraMode === 2);
+      const walkingNow = (!inModal && physics.onFoot);
+      bikeRig.riderGroup.visible = !walkingNow && !inWorkshop;
+      if (bikeRig.setFirstPerson) bikeRig.setFirstPerson(!walkingNow && !inWorkshop && isFirstPerson);
+
+      let walkRelHeadYaw = 0;
+      if (walkingNow) {
+        if (isFirstPerson) {
+          let dyaw = walkCamYaw - physics.walkerYaw;
+          while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+          while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+          if (Math.abs(dyaw) > 0.72) {
+            const turn = (dyaw - Math.sign(dyaw) * 0.72) * Math.min(1, dt * 10);
+            physics.walkerYaw += turn;
+            dyaw -= turn;
+          }
+          walkRelHeadYaw = dyaw;
+        } else if (cameraMode !== 4 && !dragOrbitActive && (now - lastWalkOrbitAt) > 2400 && physics.walkerSpeed > 0.55) {
+          let align = physics.walkerYaw - walkCamYaw;
+          while (align > Math.PI) align -= Math.PI * 2;
+          while (align < -Math.PI) align += Math.PI * 2;
+          walkCamYaw += align * Math.min(1, dt * 0.68);
+        }
+
+        walkerRig.root.visible = true;
+        walkerRig.root.position.copy(physics.walkerPos);
+        walkerRig.root.rotation.set(0, physics.walkerYaw, 0);
+        walkerRig.setFirstPerson(isFirstPerson);
+        walkerRig.updateWalkPose(
+          physics.walkerSpeed,
+          physics.walkerWalkPhase,
+          physics.walkerVelY,
+          physics.walkerGrounded,
+          walkRelHeadYaw,
+          isFirstPerson ? headPitch : 0,
+          dt
+        );
+      } else {
+        walkerRig.root.visible = false;
+      }
 
       const speedKmh = Math.abs(physics.speed) * 3.6;
       const portraitFovBoost = camera.aspect < 1 ? Math.min(20, (1 - camera.aspect) * 32) : 0;
@@ -1369,75 +1818,165 @@
         camLook.lerp(targetLook, Math.min(1, dt * 10));
         camera.position.copy(camPos);
         camera.lookAt(camLook);
-      } else if (cameraMode === 2) {
-        const targetFov = 88 + Math.min(12, portraitFovBoost * 0.6) + Math.min(8, speedKmh / 14);
-        camera.fov += (targetFov - camera.fov) * 0.1;
+      } else if (inWorkshop) {
+        menuSpinTime += dt;
+        const previewYaw = 0.88 + (dragOrbitActive ? 0 : Math.sin(menuSpinTime * 0.25) * 0.12) + orbitYawOffset;
+        const vFwdX = -Math.sin(previewYaw);
+        const vFwdZ = -Math.cos(previewYaw);
+        const dist = Math.max(1.45, Math.min(2.85, 2.38 + orbitZoomOffset));
+        const height = Math.max(0.55, Math.min(2.15, 1.08 + orbitPitchOffset * 1.6));
+        const desiredX = Math.max(workshopBayX - 3.3, Math.min(workshopBayX + 3.6, workshopBayX - vFwdX * dist));
+        const desiredZ = Math.max(workshopBayZ - 2.45, Math.min(workshopBayZ + 2.45, workshopBayZ - vFwdZ * dist));
+        const desiredY = workshopBayY + height;
+
+        camera.fov += (54 + portraitFovBoost - camera.fov) * 0.12;
         camera.updateProjectionMatrix();
 
-        const keyHeadYaw = ((input.lookLeft ? 1 : 0) - (input.lookRight ? 1 : 0)) * 1.55;
-        const desiredHeadYaw = Math.max(-2.4, Math.min(2.4, headYawTarget + keyHeadYaw));
-        headYaw += (desiredHeadYaw - headYaw) * Math.min(1, dt * 18);
-        headPitch += (headPitchTarget - headPitch) * Math.min(1, dt * 18);
+        const baseLook = new THREE.Vector3(workshopBayX, workshopBayY + 0.68, workshopBayZ);
+        tmpCamDir.copy(baseLook).sub(new THREE.Vector3(desiredX, desiredY, desiredZ)).normalize();
+        tmpCamRight.crossVectors(tmpCamDir, upVec).normalize();
 
-        if (bikeRig.eyeAnchor) {
-          bikeRig.root.updateMatrixWorld(true);
-          bikeRig.eyeAnchor.getWorldPosition(tmpFpEye);
+        const shiftLeft = window.innerWidth >= 860 ? 0.56 : 0;
+        const targetLook = baseLook.clone().addScaledVector(tmpCamRight, -shiftLeft);
+
+        if (snapWorkshopCam) {
+          camPos.set(desiredX, desiredY, desiredZ);
+          camLook.copy(targetLook);
+          snapWorkshopCam = false;
         } else {
-          tmpFpEye.set(
-            physics.pos.x - fwdX * 0.13 - Math.sin(physics.leanAngle) * 0.28 * rightX,
-            physics.pos.y + 1.39,
-            physics.pos.z - fwdZ * 0.13 - Math.sin(physics.leanAngle) * 0.28 * rightZ
-          );
+          camPos.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * 10));
+          camLook.lerp(targetLook, Math.min(1, dt * 12));
         }
-        const eyeGround = world.getGroundInfo(tmpFpEye.x, tmpFpEye.z).y;
-        tmpFpEye.y = Math.max(eyeGround + 0.7, tmpFpEye.y);
+        camera.position.copy(camPos);
+        camera.lookAt(camLook);
+      } else if (cameraMode === 2) {
+        if (walkingNow) {
+          const targetFov = 86 + Math.min(12, portraitFovBoost * 0.6);
+          camera.fov += (targetFov - camera.fov) * 0.12;
+          camera.updateProjectionMatrix();
 
-        const lookYaw = physics.yaw + physics.steerAngle * 0.22 + headYaw;
-        const lookPitch = Math.max(-0.98, Math.min(0.85, -0.27 + physics.pitchAngle * 0.55 + headPitch));
-        const cosP = Math.cos(lookPitch);
-        const dirX = -Math.sin(lookYaw) * cosP;
-        const dirY = Math.sin(lookPitch);
-        const dirZ = -Math.cos(lookYaw) * cosP;
+          headPitch += (headPitchTarget - headPitch) * Math.min(1, dt * 18);
+          if (walkerRig.eyeAnchor) {
+            walkerRig.root.updateMatrixWorld(true);
+            walkerRig.eyeAnchor.getWorldPosition(tmpFpEye);
+          } else {
+            tmpFpEye.set(physics.walkerPos.x, physics.walkerPos.y + 1.48, physics.walkerPos.z);
+          }
+          tmpFpEye.x += -Math.sin(walkCamYaw) * 0.08;
+          tmpFpEye.z += -Math.cos(walkCamYaw) * 0.08;
+          const eyeGround = world.getGroundInfo(tmpFpEye.x, tmpFpEye.z).y;
+          tmpFpEye.y = Math.max(eyeGround + 0.45, tmpFpEye.y);
 
-        camera.position.copy(tmpFpEye);
-        camera.lookAt(tmpFpEye.x + dirX * 10, tmpFpEye.y + dirY * 10, tmpFpEye.z + dirZ * 10);
+          const lookPitch = Math.max(-1.18, Math.min(1.05, -0.05 + headPitch));
+          const cosP = Math.cos(lookPitch);
+          const dirX = -Math.sin(walkCamYaw) * cosP;
+          const dirY = Math.sin(lookPitch);
+          const dirZ = -Math.cos(walkCamYaw) * cosP;
+          camera.position.copy(tmpFpEye);
+          camera.lookAt(tmpFpEye.x + dirX * 10, tmpFpEye.y + dirY * 10, tmpFpEye.z + dirZ * 10);
+        } else {
+          const targetFov = 88 + Math.min(12, portraitFovBoost * 0.6) + Math.min(8, speedKmh / 14);
+          camera.fov += (targetFov - camera.fov) * 0.1;
+          camera.updateProjectionMatrix();
+
+          const keyHeadYaw = ((input.lookLeft ? 1 : 0) - (input.lookRight ? 1 : 0)) * 1.55;
+          const desiredHeadYaw = Math.max(-2.4, Math.min(2.4, headYawTarget + keyHeadYaw));
+          headYaw += (desiredHeadYaw - headYaw) * Math.min(1, dt * 18);
+          headPitch += (headPitchTarget - headPitch) * Math.min(1, dt * 18);
+
+          if (bikeRig.eyeAnchor) {
+            bikeRig.root.updateMatrixWorld(true);
+            bikeRig.eyeAnchor.getWorldPosition(tmpFpEye);
+          } else {
+            tmpFpEye.set(
+              physics.pos.x - fwdX * 0.13 - Math.sin(physics.leanAngle) * 0.28 * rightX,
+              physics.pos.y + 1.39,
+              physics.pos.z - fwdZ * 0.13 - Math.sin(physics.leanAngle) * 0.28 * rightZ
+            );
+          }
+          const eyeGround = world.getGroundInfo(tmpFpEye.x, tmpFpEye.z).y;
+          tmpFpEye.y = Math.max(eyeGround + 0.7, tmpFpEye.y);
+
+          const lookYaw = physics.yaw + physics.steerAngle * 0.22 + headYaw;
+          const lookPitch = Math.max(-0.98, Math.min(0.85, -0.27 + physics.pitchAngle * 0.55 + headPitch));
+          const cosP = Math.cos(lookPitch);
+          const dirX = -Math.sin(lookYaw) * cosP;
+          const dirY = Math.sin(lookPitch);
+          const dirZ = -Math.cos(lookYaw) * cosP;
+
+          camera.position.copy(tmpFpEye);
+          camera.lookAt(tmpFpEye.x + dirX * 10, tmpFpEye.y + dirY * 10, tmpFpEye.z + dirZ * 10);
+        }
+      } else if (cameraMode === 4) {
+        const cosP = Math.cos(freeCamPitch);
+        const dirX = -Math.sin(freeCamYaw) * cosP;
+        const dirY = Math.sin(freeCamPitch);
+        const dirZ = -Math.cos(freeCamYaw) * cosP;
+        const rX = Math.cos(freeCamYaw);
+        const rZ = -Math.sin(freeCamYaw);
+
+        const moveFwd = (keyInput.up ? 1 : 0) - (keyInput.down ? 1 : 0);
+        const moveRight = (keyInput.right ? 1 : 0) - (keyInput.left ? 1 : 0);
+        const moveUp = ((keyInput.lookRight || keyInput.space) ? 1 : 0) - ((keyInput.lookLeft || keyInput.ctrl) ? 1 : 0);
+        const spdMul = keyInput.shift ? 3.2 : (keyInput.alt ? 0.3 : 1.0);
+        const moveStep = freeCamSpeed * spdMul * dt;
+
+        freeCamPos.x += (dirX * moveFwd + rX * moveRight) * moveStep;
+        freeCamPos.y += (dirY * moveFwd + moveUp) * moveStep;
+        freeCamPos.z += (dirZ * moveFwd + rZ * moveRight) * moveStep;
+
+        const gFree = world.getGroundInfo(freeCamPos.x, freeCamPos.z).y;
+        if (freeCamPos.y < gFree + 0.08) {
+          freeCamPos.y = gFree + 0.08;
+        }
+
+        camera.fov += (55 + portraitFovBoost - camera.fov) * 0.14;
+        camera.updateProjectionMatrix();
+        camPos.copy(freeCamPos);
+        camera.position.copy(freeCamPos);
+        camera.lookAt(freeCamPos.x + dirX * 10, freeCamPos.y + dirY * 10, freeCamPos.z + dirZ * 10);
       } else {
-        let dist = 5.6;
-        let height = 2.55;
+        let dist = walkingNow ? 3.25 : 5.6;
+        let height = walkingNow ? 1.72 : 2.55;
         let baseAngle = 0;
-        let lookUp = 1.05;
+        let lookUp = walkingNow ? 1.18 : 1.05;
         if (cameraMode === 1) {
-          dist = 4.15;
-          height = 2.05;
+          dist = walkingNow ? 2.30 : 4.15;
+          height = walkingNow ? 1.48 : 2.05;
+          if (walkingNow) lookUp = 1.15;
         } else if (cameraMode === 3) {
-          dist = 3.25;
-          height = 1.45;
+          dist = walkingNow ? 2.65 : 3.25;
+          height = walkingNow ? 1.50 : 1.45;
           baseAngle = 2.35;
-          lookUp = 0.85;
+          lookUp = walkingNow ? 1.12 : 0.85;
         }
 
-        const viewYaw = physics.yaw + baseAngle + orbitYawOffset;
+        const anchor = walkingNow ? physics.walkerPos : physics.pos;
+        const viewYaw = (walkingNow ? walkCamYaw : physics.yaw) + baseAngle + orbitYawOffset;
         const viewFwdX = -Math.sin(viewYaw);
         const viewFwdZ = -Math.cos(viewYaw);
 
-        const targetFov = 60 + portraitFovBoost + Math.min(16, speedKmh / 8.5);
+        const targetFov = 60 + portraitFovBoost + (walkingNow ? 0 : Math.min(16, speedKmh / 8.5));
         camera.fov += (targetFov - camera.fov) * 0.08;
         camera.updateProjectionMatrix();
 
-        const desiredX = physics.pos.x - viewFwdX * dist;
-        const desiredZ = physics.pos.z - viewFwdZ * dist;
+        const desiredX = anchor.x - viewFwdX * dist;
+        const desiredZ = anchor.z - viewFwdZ * dist;
         const groundAtCam = world.getGroundInfo(desiredX, desiredZ).y;
-        const desiredY = Math.max(groundAtCam + 0.75, physics.pos.y + height + orbitPitchOffset * 2.5);
+        const desiredY = Math.max(groundAtCam + (walkingNow ? 0.55 : 0.75), anchor.y + height + orbitPitchOffset * (walkingNow ? 2.1 : 2.5));
 
-        camPos.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * 9.5));
+        camPos.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * (walkingNow ? 11 : 9.5)));
         const camGroundNow = world.getGroundInfo(camPos.x, camPos.z).y;
-        if (camPos.y < camGroundNow + 0.65) {
-          camPos.y = camGroundNow + 0.65;
+        if (camPos.y < camGroundNow + (walkingNow ? 0.45 : 0.65)) {
+          camPos.y = camGroundNow + (walkingNow ? 0.45 : 0.65);
         }
+        const lookLead = walkingNow ? (cameraMode === 3 ? 0.05 : 0.55) : (cameraMode === 3 ? 0.1 : 2.2);
+        const lookFwdX = walkingNow ? -Math.sin(walkCamYaw) : fwdX;
+        const lookFwdZ = walkingNow ? -Math.cos(walkCamYaw) : fwdZ;
         const targetLook = new THREE.Vector3(
-          physics.pos.x + fwdX * (cameraMode === 3 ? 0.1 : 2.2),
-          physics.pos.y + lookUp,
-          physics.pos.z + fwdZ * (cameraMode === 3 ? 0.1 : 2.2)
+          anchor.x + lookFwdX * lookLead,
+          anchor.y + lookUp,
+          anchor.z + lookFwdZ * lookLead
         );
         camLook.lerp(targetLook, Math.min(1, dt * 11));
 
@@ -1475,8 +2014,8 @@
       multiplayer.update(
         dt,
         physics,
-        headlightOn,
-        !inMenu && !!(input.down || input.space),
+        lightsLit,
+        !inModal && !!(input.down || input.space),
         isNight,
         curMapMode
       );
